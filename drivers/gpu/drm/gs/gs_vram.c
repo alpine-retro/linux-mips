@@ -23,6 +23,7 @@ struct gs_vram_block {
 	enum gs_psm psm;
 	u32 width;
 	u32 height;
+	u32 fbw;
 };
 
 /**
@@ -146,6 +147,7 @@ struct gs_vram_block *gs_vram_alloc(struct gs_vram *vram,
 	block->psm = psm;
 	block->width = width;
 	block->height = height;
+	block->fbw = DIV_ROUND_UP(width, GS_FB_PAGE_WIDTH);
 
 	mutex_lock(&vram->lock);
 	err = drm_mm_insert_node_generic(&vram->mm, &block->node,
@@ -228,4 +230,18 @@ u32 gs_vram_block_block(const struct gs_vram_block *block)
 size_t gs_vram_block_size(const struct gs_vram_block *block)
 {
 	return block ? block->size : 0;
+}
+
+/**
+ * gs_vram_block_fbw - FRAME/DISPFB buffer width of a VRAM allocation
+ * @block: VRAM allocation
+ *
+ * The FBW field counts 64-pixel units, which is also the allocation's page
+ * column count.
+ *
+ * Return: buffer width in 64-pixel units, or zero without an allocation
+ */
+u32 gs_vram_block_fbw(const struct gs_vram_block *block)
+{
+	return block ? block->fbw : 0;
 }

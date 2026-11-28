@@ -72,10 +72,41 @@ void gif_reset(void);
  */
 bool gif_wait(void);
 
-int gif_submit(union gif_data *base_package, size_t package_count);
-
-void gif_write(union gif_data *base_package, size_t package_count);
-
 bool gif_busy(void);
+
+/**
+ * gif_submit_async - start a GIF DMA transfer and return without waiting
+ * @base_package: physically contiguous packet buffer
+ * @package_count: number of 128-bit quadwords
+ *
+ * The caller owns the buffer until the transfer completes, which is reported
+ * by gif_irq_complete(). Transfers are serialised by an internal mutex, so
+ * callers need not order them against each other.
+ *
+ * Return: 0 on success, otherwise a negative error number
+ */
+int gif_submit_async(union gif_data *base_package, size_t package_count);
+
+/**
+ * gif_dma_pending - are GIF DMA transfers still in flight?
+ *
+ * Return: %true if at least one asynchronous transfer has not completed
+ */
+bool gif_dma_pending(void);
+
+/**
+ * gif_wait_idle - wait for all asynchronous GIF transfers to complete
+ * @timeout_ms: timeout in milliseconds
+ *
+ * Return: 0 when idle, -ETIMEDOUT on timeout
+ */
+int gif_wait_idle(unsigned int timeout_ms);
+
+/**
+ * gif_irq_complete - account for a completed GIF DMA transfer
+ *
+ * To be called from the DMA channel interrupt handler.
+ */
+void gif_irq_complete(void);
 
 #endif /* __ASM_MACH_PS2_GIF_H */

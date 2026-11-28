@@ -20,6 +20,7 @@
 
 #include <uapi/asm/gs.h>
 
+#include "gs_cmd.h"
 #include "gs_drm.h"
 #include "gs_gem.h"
 #include "gs_transfer.h"
@@ -61,6 +62,27 @@ static u32 gs_fb_bpp(const struct drm_framebuffer *fb)
 	return fb->format->cpp[0] * 8;
 }
 
+/**
+ * gs_fb_fbw - FRAME/DISPFB buffer width of a framebuffer
+ * @fb: framebuffer
+ * @psm: pixel storage mode
+ *
+ * GS measures the buffer width in 64-pixel units, independently of the pixel
+ * size, so a 640-pixel CT16 buffer and a 640-pixel CT32 buffer have the same
+ * FBW: the pitch divided by 64 pixels times the pixel size.
+ *
+ * Return: buffer width in 64-pixel units
+ */
+static u32 gs_fb_fbw(const struct drm_framebuffer *fb, enum gs_psm psm)
+{
+	const u32 cpp = gs_psm_cpp(psm);
+
+	if (!cpp)
+		return 0;
+
+	return DIV_ROUND_UP(fb->pitches[0], GS_FB_PAGE_WIDTH * cpp);
+}
+
 /*
  * GS PSMCT32 stores A:B:G:R, which is DRM_FORMAT_ABGR8888. fbdev asks for
  * DRM_FORMAT_XRGB8888, so swap red and blue while uploading its console
@@ -100,6 +122,57 @@ static u32 gs_fb_width(const struct drm_framebuffer *fb, enum gs_psm psm)
 	return fb->width & ~(align - 1);
 }
 
+/**
+ * gs_fb_block - GS local-memory block for a framebuffer, optionally allocating
+ * @gs: driver device
+ * @fb: framebuffer
+ * @psm: pixel storage mode
+ * @alloc: allocate a block if the buffer has none yet
+ *
+ * A framebuffer is expected to have been bound with DRM_GS_RESOURCE_CREATE,
+ * in which case its existing block is reused. Otherwise a block of the same
+ * geometry is allocated on demand for scanout. Both cases leave exactly one
+ * block per GEM object.
+ *
+ * Return: VRAM block, or %NULL if unavailable
+ */
+static struct gs_vram_block *gs_fb_block(struct gs_device *gs,
+	struct drm_framebuffer *fb, enum gs_psm psm, bool alloc)
+{
+	struct gs_gem_object *obj = to_gs_gem_obj(fb->obj[0]);
+	const u32 cpp = gs_psm_cpp(psm);
+	const u32 fbw = gs_fb_fbw(fb, psm);
+	const u32 width = fbw * GS_FB_PAGE_WIDTH;
+
+	if (!cpp || !fbw)
+		return NULL;
+
+	if (obj->vram) {
+		if (gs_vram_block_fits(obj->vram, psm, width, fb->height))
+			return obj->vram;
+		DRM_ERROR("VRAM block is too small for %ux%u PSM %u\n",
+			  fb->width, fb->height, psm);
+		return NULL;
+	}
+
+	if (!alloc)
+		return NULL;
+
+	obj->vram = gs_vram_alloc(&gs->vram, psm, width, fb->height);
+	if (IS_ERR(obj->vram)) {
+		struct gs_vram_block *block = obj->vram;
+
+		obj->vram = NULL;
+		DRM_ERROR("Failed to allocate %ux%u PSM %u VRAM\n",
+			  fb->width, fb->height, psm);
+		return ERR_CAST(block);
+	}
+
+	obj->pitch = fb->pitches[0];
+
+	return obj->vram;
+}
+
 int gs_emit_upload(struct gs_device *gs,
 	struct drm_framebuffer *fb, u32 y, u32 x, u32 width,
 	const u8 *src, size_t len)
@@ -107,7 +180,6 @@ int gs_emit_upload(struct gs_device *gs,
 	union package *base = (union package *)gs->package.buffer;
 	union package *package = base;
 	struct gs_gem_object *obj = to_gs_gem_obj(fb->obj[0]);
-	const u32 fbw = DIV_ROUND_UP(fb->width, GS_FB_PAGE_WIDTH);
 	const u32 qwc = len / sizeof(base->gif);
 	enum gs_psm psm;
 	size_t i;
@@ -128,10 +200,10 @@ int gs_emit_upload(struct gs_device *gs,
 		.addr = gs_addr_bitbltbuf,
 		.data.bitbltbuf = {
 			.dbp = gs_vram_block_block(obj->vram),
-			.dbw = fbw,
+			.dbw = gs_fb_fbw(fb, psm),
 			.dpsm = psm,
 			.sbp = 0,
-			.sbw = fbw,
+			.sbw = gs_fb_fbw(fb, psm),
 			.spsm = psm
 		}
 	};
@@ -165,14 +237,26 @@ int gs_emit_upload(struct gs_device *gs,
 		       sizeof(base->gif));
 	package += qwc;
 
-	return gif_submit((union gif_data *)base, package - base);
+	return gs_kick_buffer(gs, base, package - base, true, NULL);
 }
 
+/**
+ * gs_upload_fb - upload a framebuffer's CPU mapping to GS local memory
+ * @gs: driver device
+ * @fb: framebuffer to upload
+ *
+ * Buffers marked %DRM_GS_BO_GPU_RESIDENT are skipped: their GS local-memory
+ * contents are authoritative and uploading the CPU mapping would overwrite a
+ * frame rendered by the Graphics Synthesizer.
+ *
+ * Return: 0 on success, otherwise a negative error number
+ */
 int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb)
 {
 	struct gs_gem_object *obj;
 	struct drm_gem_shmem_object *shmem;
 	struct iosys_map map;
+	struct gs_vram_block *block;
 	u32 width, height, bpp, rowbytes, x, y;
 	enum gs_psm psm;
 	bool swizzle;
@@ -189,20 +273,14 @@ int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb)
 	obj = to_gs_gem_obj(fb->obj[0]);
 	shmem = &obj->base;
 
-	if (!obj->vram) {
-		obj->vram = gs_vram_alloc(&gs->vram, psm,
-					  fb->width, fb->height);
-		if (IS_ERR(obj->vram)) {
-			err = PTR_ERR(obj->vram);
-			obj->vram = NULL;
-			return err;
-		}
-	} else if (!gs_vram_block_fits(obj->vram, psm,
-				       fb->width, fb->height)) {
-		DRM_ERROR("VRAM reservation is too small for %ux%u PSM %u\n",
-			  fb->width, fb->height, psm);
+	if (obj->resident)
+		return 0;
+
+	block = gs_fb_block(gs, fb, psm, true);
+	if (IS_ERR(block))
+		return PTR_ERR(block);
+	if (!block)
 		return -EINVAL;
-	}
 
 	bpp = gs_fb_bpp(fb);
 	width = gs_fb_width(fb, psm);
@@ -258,10 +336,41 @@ out_unmap:
 	return err;
 }
 
+/**
+ * gs_fb_vram_info - VRAM geometry of a framebuffer for FRAME/DISPFB
+ * @fb: framebuffer
+ * @fbp: out, FRAME FBP page address
+ * @fbw: out, FRAME FBW buffer width in 64-pixel units
+ * @psm: out, FRAME PSM pixel storage mode
+ *
+ * Return: 0 on success, otherwise a negative error number
+ */
+int gs_fb_vram_info(struct drm_framebuffer *fb, u32 *fbp, u32 *fbw,
+		    enum gs_psm *psm)
+{
+	struct gs_gem_object *obj;
+
+	if (!fb || !fb->obj[0])
+		return -EINVAL;
+
+	obj = to_gs_gem_obj(fb->obj[0]);
+	if (!obj->vram)
+		return -EINVAL;
+
+	if (gs_fb_psm(fb, psm))
+		return -EINVAL;
+
+	*fbp = gs_vram_block_page(obj->vram);
+	*fbw = gs_fb_fbw(fb, *psm);
+
+	return 0;
+}
+
 void gs_set_scanout(struct gs_device *gs, struct drm_framebuffer *fb)
 {
 	struct gs_gem_object *obj;
 	enum gs_psm psm;
+	u32 fbw;
 
 	if (!gs || !fb || !fb->obj[0])
 		return;
@@ -273,9 +382,11 @@ void gs_set_scanout(struct gs_device *gs, struct drm_framebuffer *fb)
 	if (!obj->vram)
 		return;
 
+	fbw = gs_fb_fbw(fb, psm);
+
 	GS_WRITE_DISPFB1(
 		.fbp = gs_vram_block_page(obj->vram),
-		.fbw = DIV_ROUND_UP(fb->width, GS_FB_PAGE_WIDTH),
+		.fbw = fbw,
 		.psm = psm,
 		.dbx = 0,
 		.dby = 0

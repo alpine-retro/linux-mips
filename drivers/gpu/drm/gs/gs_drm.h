@@ -15,6 +15,8 @@
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_plane.h>
 #include <linux/mutex.h>
+#include <linux/spinlock.h>
+#include <linux/wait.h>
 
 #include <uapi/asm/gif.h>
 
@@ -28,6 +30,23 @@ union package {
 	union gif_data gif;
 };
 
+/* Command slots that can be in flight at once. */
+#define GS_SUBMIT_SLOTS		4
+/* Outstanding DMA kicks tracked for completion. */
+#define GS_SUBMIT_KICKS		16
+
+/**
+ * struct gs_submit_slot - DMA command buffer for asynchronous submission
+ * @buffer: DMA-visible GIF packet buffer
+ * @capacity: maximum number of 128-bit quadwords
+ * @sequence: sequence of the DMA kick that last used the slot, 0 if free
+ */
+struct gs_submit_slot {
+	union package *buffer;
+	u32 capacity;
+	u32 sequence;
+};
+
 /**
  * struct gs_device - driver specific structure
  * @dev: DRM device
@@ -35,13 +54,23 @@ union package {
  * @plane: primary plane
  * @encoder: display encoder
  * @connector: display connector
- * @package: tags and data for the GIF
+ * @package: staging tags and data for synchronous operations
  * @package.capacity: maximum number of GIF packages in 16-byte units
  * @package.order: page order of the DMA package buffer
  * @package.buffer: DMA buffer for GIF packages
+ * @ring: asynchronous submission slots
+ * @ring.order: page order of each slot buffer
+ * @ring.next: next slot to use
  * @vram: Graphics Synthesizer local memory allocator
- * @submit_lock: serialises validated command submission
- * @sequence: last submitted command sequence number
+ * @submit_lock: serialises command submission and VRAM binding
+ * @sequence: last DMA kick sequence number
+ * @completed: last DMA kick sequence number known to have completed
+ * @submit_wq: waits for slot or sequence completion
+ * @kick: FIFO of sequence numbers for the DMA kicks in flight
+ * @kick.lock: protects the kick FIFO and @completed
+ * @kick.stamp: submission time of each kick, for interrupt loss recovery
+ * @kick.start: kicks the DMA engine has been given; because transfers are
+ *	serialised, the started kicks are always a prefix of the FIFO
  * @scanout: framebuffer currently bound as FRAME by the driver
  */
 struct gs_device {
@@ -58,10 +87,28 @@ struct gs_device {
 		union package *buffer;
 	} package;
 
+	struct {
+		struct gs_submit_slot slot[GS_SUBMIT_SLOTS];
+		unsigned int order;
+		unsigned int next;
+	} ring;
+
 	struct gs_vram vram;
 
 	struct mutex submit_lock;
 	u32 sequence;
+	u32 completed;
+	wait_queue_head_t submit_wq;
+
+	struct {
+		spinlock_t lock;
+		u32 sequence[GS_SUBMIT_KICKS];
+		unsigned long stamp[GS_SUBMIT_KICKS];
+		u32 head;
+		u32 start;
+		u32 tail;
+	} kick;
+
 	struct drm_framebuffer *scanout;
 };
 

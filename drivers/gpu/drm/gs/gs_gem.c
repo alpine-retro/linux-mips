@@ -9,6 +9,7 @@
 #include <drm/drm_gem.h>
 #include <drm/drm_gem_shmem_helper.h>
 
+#include "gs_cmd.h"
 #include "gs_drm.h"
 #include "gs_gem.h"
 
@@ -17,16 +18,19 @@ static void gs_gem_free(struct drm_gem_object *obj)
 	struct gs_device *gs = obj->dev->dev_private;
 	struct gs_gem_object *gs_obj = to_gs_gem_obj(obj);
 
+	/*
+	 * A submission in flight addresses this block by its position in GS
+	 * local memory, not by the buffer, so let the pipeline drain before
+	 * the block can be handed to another buffer.
+	 */
+	if (gs && gs_obj->vram)
+		gs_wait_sequence(gs, READ_ONCE(gs->sequence), 0);
+
 	if (gs && gs_obj->vram)
 		gs_vram_free(&gs->vram, gs_obj->vram);
 
-	if (gs && gs_obj->res.valid) {
-		if (gs_obj->res.data)
-			gs_vram_free(&gs->vram, gs_obj->res.data);
-		if (gs_obj->res.clut)
-			gs_vram_free(&gs->vram, gs_obj->res.clut);
-		gs_obj->res.valid = false;
-	}
+	if (gs && gs_obj->res.clut)
+		gs_vram_free(&gs->vram, gs_obj->res.clut);
 
 	drm_gem_shmem_free(&gs_obj->base);
 }
@@ -55,4 +59,3 @@ struct drm_gem_object *gs_gem_create_object(struct drm_device *dev, size_t size)
 
 	return &obj->base.base;
 }
-

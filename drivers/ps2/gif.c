@@ -20,6 +20,7 @@
 #include <linux/types.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
+#include <linux/wait.h>
 
 #include <asm/cacheflush.h>
 #include <asm/io.h>
@@ -62,6 +63,8 @@ bool gif_busy(void)
 EXPORT_SYMBOL_GPL(gif_busy);
 
 static DEFINE_MUTEX(gif_submit_mutex);
+static atomic_t gif_inflight = ATOMIC_INIT(0);
+static DECLARE_WAIT_QUEUE_HEAD(gif_completion_wq);
 
 bool gif_wait(void)
 {
@@ -74,7 +77,63 @@ bool gif_wait(void)
 }
 EXPORT_SYMBOL_GPL(gif_wait);
 
-int gif_submit(union gif_data *base_package, size_t package_count)
+/**
+ * gif_dma_pending - are GIF DMA transfers still in flight?
+ *
+ * Return: %true if at least one asynchronous transfer has not completed
+ */
+bool gif_dma_pending(void)
+{
+	return atomic_read(&gif_inflight) > 0;
+}
+EXPORT_SYMBOL_GPL(gif_dma_pending);
+
+/**
+ * gif_wait_idle - wait for all asynchronous GIF transfers to complete
+ * @timeout_ms: timeout in milliseconds
+ *
+ * Return: 0 when idle, -ETIMEDOUT on timeout
+ */
+int gif_wait_idle(unsigned int timeout_ms)
+{
+	if (!gif_dma_pending())
+		return 0;
+
+	if (!wait_event_timeout(gif_completion_wq, !gif_dma_pending(),
+				msecs_to_jiffies(timeout_ms)))
+		return -ETIMEDOUT;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(gif_wait_idle);
+
+/**
+ * gif_irq_complete - account for a completed GIF DMA transfer
+ *
+ * Called from the DMA channel 2 interrupt handler. One interrupt is raised
+ * for each transfer submitted with the tag interrupt enable bit set.
+ */
+void gif_irq_complete(void)
+{
+	if (atomic_read(&gif_inflight) > 0)
+		atomic_dec(&gif_inflight);
+
+	wake_up_all(&gif_completion_wq);
+}
+EXPORT_SYMBOL_GPL(gif_irq_complete);
+
+/**
+ * gif_submit_async - start a GIF DMA transfer and return without waiting
+ * @base_package: physically contiguous packet buffer
+ * @package_count: number of 128-bit quadwords
+ *
+ * The buffer must remain untouched until the transfer completes, which the
+ * completion interrupt reports. Use gif_wait_idle() or gif_dma_pending() to
+ * observe completion.
+ *
+ * Return: 0 on success, otherwise a negative error number
+ */
+int gif_submit_async(union gif_data *base_package, size_t package_count)
 {
 	const size_t size = package_count * sizeof(*base_package);
 	dma_addr_t madr;
@@ -95,21 +154,17 @@ int gif_submit(union gif_data *base_package, size_t package_count)
 	madr = virt_to_phys(base_package);
 	dma_cache_wback((unsigned long)base_package, size);
 
+	atomic_inc(&gif_inflight);
+
 	outl(madr, DMAC_GIF_MADR);
 	outl(package_count, DMAC_GIF_QWC);
-	outl(DMAC_CHCR_SENDN, DMAC_GIF_CHCR);
+	outl(DMAC_CHCR_SENDN_TIE, DMAC_GIF_CHCR);
 
 out:
 	mutex_unlock(&gif_submit_mutex);
 	return err;
 }
-EXPORT_SYMBOL_GPL(gif_submit);
-
-void gif_write(union gif_data *base_package, size_t package_count)
-{
-	gif_submit(base_package, package_count);
-}
-EXPORT_SYMBOL_GPL(gif_write);
+EXPORT_SYMBOL_GPL(gif_submit_async);
 
 static int __init gif_init(void)
 {

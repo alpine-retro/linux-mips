@@ -47,7 +47,8 @@
 DEFINE_DRM_GEM_FOPS(gs_driver_fops);
 
 static struct drm_driver gs_driver = {
-	.driver_features = DRIVER_GEM | DRIVER_MODESET | DRIVER_ATOMIC,
+	.driver_features = DRIVER_GEM | DRIVER_MODESET | DRIVER_ATOMIC |
+				 DRIVER_RENDER,
 
 	.fops			 = &gs_driver_fops,
 	.ioctls			 = gs_ioctls,
@@ -67,6 +68,20 @@ static irqreturn_t gs_vsync_irq(int irq, void *arg)
 	struct gs_device *gs = arg;
 
 	drm_crtc_handle_vblank(&gs->crtc);
+	return IRQ_HANDLED;
+}
+
+/*
+ * One interrupt is raised for each GIF DMA transfer. The transfer complete
+ * interrupt is the fence that command slots and DRM_GS_WAIT_SEQ wait for.
+ */
+static irqreturn_t gs_gif_irq(int irq, void *arg)
+{
+	struct gs_device *gs = arg;
+
+	gs_dma_complete(gs);
+	gif_irq_complete();
+
 	return IRQ_HANDLED;
 }
 
@@ -113,6 +128,12 @@ static int gs_probe(struct platform_device *pdev)
 	gs->package.capacity = (PAGE_SIZE << gs->package.order) /
 			       sizeof(union package);
 
+	err = gs_ring_init(gs);
+	if (err) {
+		dev_err(&pdev->dev, "Failed to allocate command ring\n");
+		goto err_package;
+	}
+
 	dev = &gs->dev;
 	dev->dev_private = gs;
 
@@ -130,21 +151,19 @@ static int gs_probe(struct platform_device *pdev)
 	if (err < 0)
 		goto err_mode_config;
 
-	/*
-	 * The GIF asserts DMA completion interrupts that are uninteresting
-	 * because DMA operations are fast enough to busy-wait for.
-	 */
-	disable_irq(IRQ_DMAC_GIF);
-
 	err = request_irq(IRQ_GS_VSYNC, gs_vsync_irq, 0, "gs-vsync", gs);
 	if (err)
-		goto err_enable_gif_irq;
+		goto err_mode_config;
+
+	err = request_irq(IRQ_DMAC_GIF, gs_gif_irq, 0, "gs-gif", gs);
+	if (err)
+		goto err_free_vsync;
 
 	drm_mode_config_reset(dev);
 
 	err = drm_dev_register(dev, 0);
 	if (err)
-		goto err_free_vsync;
+		goto err_free_gif;
 
 	drm_client_setup(dev, NULL);
 
@@ -152,12 +171,14 @@ static int gs_probe(struct platform_device *pdev)
 
 	return 0;
 
+err_free_gif:
+	free_irq(IRQ_DMAC_GIF, gs);
 err_free_vsync:
 	free_irq(IRQ_GS_VSYNC, gs);
-err_enable_gif_irq:
-	enable_irq(IRQ_DMAC_GIF);
 err_mode_config:
 	drm_mode_config_cleanup(dev);
+	gs_ring_fini(gs);
+err_package:
 	free_pages((unsigned long)gs->package.buffer, gs->package.order);
 err_vram:
 	gs_vram_fini(&gs->vram);
@@ -173,11 +194,12 @@ static void gs_remove(struct platform_device *pdev)
 	drm_dev_unregister(dev);
 	drm_mode_config_cleanup(dev);
 
-	if (!gif_wait())
+	if (gif_wait_idle(1000))
 		dev_err(&pdev->dev, "Failed to complete GIF DMA transfer\n");
 
-	enable_irq(IRQ_DMAC_GIF);
+	free_irq(IRQ_DMAC_GIF, gs);
 
+	gs_ring_fini(gs);
 	free_pages((unsigned long)gs->package.buffer, gs->package.order);
 	gs_vram_fini(&gs->vram);
 }

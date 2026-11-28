@@ -19,6 +19,7 @@
 #include <drm/drm_atomic_helper.h>
 
 #include "gs_crtc.h"
+#include "gs_gem.h"
 #include "gs_plane.h"
 #include "gs_transfer.h"
 
@@ -81,7 +82,13 @@ static void gs_plane_atomic_update(struct drm_plane *plane,
 		return;
 	}
 
-	gs_upload_fb(gs, pstate->fb);
+	/*
+	 * Buffers that the Graphics Synthesizer renders into are marked
+	 * resident: their CPU mapping is stale, so uploading it would
+	 * overwrite the rendered frame.
+	 */
+	if (!to_gs_gem_obj(pstate->fb->obj[0])->resident)
+		gs_upload_fb(gs, pstate->fb);
 	gs_set_scanout(gs, pstate->fb);
 
 	/*

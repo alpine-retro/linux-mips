@@ -29,6 +29,7 @@ size_t gs_vram_free_size(struct gs_vram *vram);
 u32 gs_vram_block_page(const struct gs_vram_block *block);
 u32 gs_vram_block_block(const struct gs_vram_block *block);
 size_t gs_vram_block_size(const struct gs_vram_block *block);
+u32 gs_vram_block_fbw(const struct gs_vram_block *block);
 bool gs_vram_block_fits(const struct gs_vram_block *block,
 			enum gs_psm psm, u32 width, u32 height);
 
