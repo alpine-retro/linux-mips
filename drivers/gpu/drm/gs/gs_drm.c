@@ -151,6 +151,10 @@ static int gs_probe(struct platform_device *pdev)
 	if (err < 0)
 		goto err_mode_config;
 
+	err = gs_irq_init();
+	if (err)
+		goto err_mode_config;
+
 	err = request_irq(IRQ_GS_VSYNC, gs_vsync_irq, 0, "gs-vsync", gs);
 	if (err)
 		goto err_mode_config;
