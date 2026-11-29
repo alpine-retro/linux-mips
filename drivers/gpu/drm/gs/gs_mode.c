@@ -49,8 +49,7 @@ static struct drm_framebuffer *gs_fb_create(
 	struct drm_device *dev, struct drm_file *file_priv,
 	const struct drm_format_info *format,
 	const struct drm_mode_fb_cmd2 *mode_cmd)
-{
-	printk("drm: %s\n", __func__);		/* FIXME */
+{		/* FIXME */
 
 	if (!gs_pixel_format_fits(mode_cmd->width, mode_cmd->height,
 			mode_cmd->pixel_format))

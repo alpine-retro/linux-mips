@@ -30,7 +30,6 @@
 static enum drm_mode_status gs_pipe_mode_valid(
 	struct drm_crtc *crtc, const struct drm_display_mode *mode)
 {
-	printk("drm: %s name %s\n", __func__, mode->name);
 
 	return MODE_OK;
 }
@@ -38,7 +37,6 @@ static enum drm_mode_status gs_pipe_mode_valid(
 static int gs_pipe_check(struct drm_simple_display_pipe *pipe,
 	struct drm_plane_state *plane_state, struct drm_crtc_state *crtc_state)
 {
-	printk("drm: %s\n", __func__);
 
 	return 0;
 }
@@ -54,7 +52,6 @@ static void gs_pipe_enable(struct drm_simple_display_pipe *pipe,
 	const struct drm_framebuffer *fb = plane->state->fb;
 	const u32 format = fb->format->format;
 
-	printk("drm: %s format %u name %s\n", __func__, format, mode->name);
 
 	// gs_mode_set(gs, &crtc_state->mode, plane_state->fb);
 
@@ -121,7 +118,7 @@ static void gs_plane_atomic_update(struct drm_plane *plane,
 	if (!state)
 		return;
 
-	pstate = drm_atomic_get_plane_state(state, plane);
+	pstate = (struct drm_plane_state *)drm_atomic_get_new_plane_state(state, plane);
 	if (IS_ERR_OR_NULL(pstate))
 		return;
 
@@ -156,7 +153,6 @@ static void gs_plane_atomic_update(struct drm_plane *plane,
 	}
 	struct drm_crtc *crtc = &gs->crtc;
 
-	printk("drm: %s\n", __func__);
 
 #if 0
 	struct drm_plane_state *state = gs->plane.state;
@@ -215,7 +211,6 @@ static const struct drm_plane_funcs gs_plane_funcs = {
 
 int gs_plane_init(struct gs_device *gs)
 {
-	printk("drm: %s\n", __func__);
 
 	/* FIXME: Look at tve200_display_init */
 

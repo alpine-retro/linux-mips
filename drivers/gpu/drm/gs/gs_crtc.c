@@ -455,18 +455,6 @@ static void gs_atomic_flush(struct drm_crtc *crtc,
 		.interlaced = mode->flags & DRM_MODE_FLAG_INTERLACE,
 	};
 
-	printk("drm: %s name %s %u %u %u %u %u %u %u %u %u\n",
-		__func__,
-		vm.name,
-		vm.xres,
-		vm.yres,
-		vm.pixclock,
-		vm.left_margin,
-		vm.right_margin,
-		vm.upper_margin,
-		vm.lower_margin,
-		vm.hsync_len,
-		vm.vsync_len);
 
 	if (drm_atomic_crtc_needs_modeset(crtc_state))
 		gs_mode_program(&vm);
@@ -475,7 +463,6 @@ static void gs_atomic_flush(struct drm_crtc *crtc,
 static enum drm_mode_status gs_mode_valid(struct drm_crtc *crtc,
 	const struct drm_display_mode *mode)
 {
-	printk("drm: %s name %s\n", __func__, mode->name);
 
 	return MODE_OK;		/* FIXME */
 }
@@ -486,7 +473,6 @@ static int gs_atomic_check(struct drm_crtc *crtc,
 	(void)crtc;
 	(void)state;
 #if 1
-	printk("drm: %s\n", __func__);
 
 	return 0;
 #else
@@ -507,7 +493,6 @@ static void gs_atomic_enable(struct drm_crtc *crtc,
 	(void)crtc;
 	(void)state;
 #if 1
-	printk("drm: %s\n", __func__);
 #else
 	struct drm_plane *plane;
 	struct drm_simple_display_pipe *pipe;
@@ -527,7 +512,6 @@ static void gs_atomic_disable(struct drm_crtc *crtc,
 	(void)crtc;
 	(void)state;
 #if 1
-	printk("drm: %s\n", __func__);
 #else
 	struct drm_simple_display_pipe *pipe;
 
@@ -553,7 +537,6 @@ int gs_crtc_init(struct drm_crtc *crtc,
 {
 	int err;
 
-	printk("drm: %s\n", __func__);
 
 	drm_crtc_helper_add(crtc, &gs_crtc_helper_funcs);
 	err = drm_crtc_init_with_planes(dev, crtc,

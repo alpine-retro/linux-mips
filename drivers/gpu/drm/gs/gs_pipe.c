@@ -27,7 +27,6 @@ int gs_pipe_init(struct gs_device *gs)
 {
 	int err;
 
-	printk("drm: %s\n", __func__);
 
 	/* FIXME: Look at tve200_display_init */
 

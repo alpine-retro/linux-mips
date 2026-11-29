@@ -561,7 +561,6 @@ int gs_connector_init(struct drm_device *dev, struct drm_connector *connector)
 {
 	int err;
 
-	printk("drm: %s\n", __func__);
 
 	err = drm_connector_init(dev, connector,
 		&gs_connector_funcs, DRM_MODE_CONNECTOR_TV);
