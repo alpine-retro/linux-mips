@@ -8,6 +8,7 @@
 #ifndef GS_GEM_H
 #define GS_GEM_H
 
+#include <linux/iosys-map.h>
 #include <linux/types.h>
 
 #include <drm/drm_device.h>
@@ -56,6 +57,8 @@ struct gs_gem_object {
 	struct gs_resource res;
 	u32 pitch;
 	bool resident;
+	struct iosys_map upload_map;	/* cached CPU mapping for uploads */
+	bool upload_mapped;
 };
 
 static inline struct gs_gem_object *to_gs_gem_obj(struct drm_gem_object *obj)

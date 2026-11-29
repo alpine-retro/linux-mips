@@ -32,6 +32,11 @@ static void gs_gem_free(struct drm_gem_object *obj)
 	if (gs && gs_obj->res.clut)
 		gs_vram_free(&gs->vram, gs_obj->res.clut);
 
+	if (gs_obj->upload_mapped) {
+		drm_gem_vunmap(&gs_obj->base.base, &gs_obj->upload_map);
+		gs_obj->upload_mapped = false;
+	}
+
 	drm_gem_shmem_free(&gs_obj->base);
 }
 

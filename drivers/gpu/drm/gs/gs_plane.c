@@ -11,6 +11,9 @@
 
 #include <drm/drm_crtc.h>
 #include <drm/drm_device.h>
+#include <drm/drm_damage_helper.h>
+#include <drm/drm_property.h>
+#include <drm/drm_rect.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_vblank.h>
@@ -61,11 +64,59 @@ static void gs_pipe_enable(struct drm_simple_display_pipe *pipe,
 }
 #endif
 
+/**
+ * gs_fb_damage - merged damage rectangle of a plane state
+ * @pstate: plane state that may carry fb_damage_clips
+ * @rect: out, merged rectangle in pixels, clamped to the framebuffer
+ *
+ * fbcon updates the framebuffer in place and marks only the changed area
+ * dirty; uploading the whole frame for a line of text is far too slow here.
+ *
+ * Return: %true if there is a non-empty damage rectangle
+ */
+static bool gs_fb_damage(const struct drm_plane_state *pstate,
+			 struct drm_rect *rect)
+{
+	const struct drm_framebuffer *fb = pstate->fb;
+	const struct drm_mode_rect *rects;
+	const struct drm_property_blob *blob;
+	unsigned int i, count;
+
+	blob = pstate->fb_damage_clips;
+	if (!blob)
+		return false;
+
+	count = blob->length / sizeof(*rects);
+	rects = blob->data;
+	if (!count)
+		return false;
+
+	rect->x1 = fb->width;
+	rect->y1 = fb->height;
+	rect->x2 = 0;
+	rect->y2 = 0;
+
+	for (i = 0; i < count; i++) {
+		rect->x1 = min(rect->x1, (int)rects[i].x1);
+		rect->y1 = min(rect->y1, (int)rects[i].y1);
+		rect->x2 = max(rect->x2, (int)rects[i].x2);
+		rect->y2 = max(rect->y2, (int)rects[i].y2);
+	}
+
+	rect->x1 = max(rect->x1, 0);
+	rect->y1 = max(rect->y1, 0);
+	rect->x2 = min(rect->x2, (int)fb->width);
+	rect->y2 = min(rect->y2, (int)fb->height);
+
+	return rect->x1 < rect->x2 && rect->y1 < rect->y2;
+}
+
 static void gs_plane_atomic_update(struct drm_plane *plane,
 	struct drm_atomic_commit *state)
 {
 	struct gs_device *gs = container_of(plane, struct gs_device, plane);
 	struct drm_plane_state *pstate;
+	struct drm_rect damage;
 
 	if (!state)
 		return;
@@ -88,7 +139,8 @@ static void gs_plane_atomic_update(struct drm_plane *plane,
 	 * overwrite the rendered frame.
 	 */
 	if (!to_gs_gem_obj(pstate->fb->obj[0])->resident)
-		gs_upload_fb(gs, pstate->fb);
+		gs_upload_fb(gs, pstate->fb,
+			     gs_fb_damage(pstate, &damage) ? &damage : NULL);
 	gs_set_scanout(gs, pstate->fb);
 
 	/*
@@ -168,6 +220,7 @@ int gs_plane_init(struct gs_device *gs)
 	/* FIXME: Look at tve200_display_init */
 
 	drm_plane_helper_add(&gs->plane, &gs_plane_helper_funcs);
+	drm_plane_enable_fb_damage_clips(&gs->plane);
 	return drm_universal_plane_init(&gs->dev, &gs->plane,
 				drm_crtc_mask(&gs->crtc), &gs_plane_funcs,
 		gs_pixel_formats, ARRAY_SIZE(gs_pixel_formats),

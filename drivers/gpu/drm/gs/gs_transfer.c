@@ -251,13 +251,16 @@ int gs_emit_upload(struct gs_device *gs,
  *
  * Return: 0 on success, otherwise a negative error number
  */
-int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb)
+
+
+int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb,
+		 const struct drm_rect *damage)
 {
 	struct gs_gem_object *obj;
-	struct drm_gem_shmem_object *shmem;
 	struct iosys_map map;
 	struct gs_vram_block *block;
 	u32 width, height, bpp, rowbytes, x, y;
+	u32 x0 = 0, x1, y0 = 0, y1;
 	enum gs_psm psm;
 	bool swizzle;
 	u8 *tmp = NULL;
@@ -271,7 +274,6 @@ int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb)
 		return err;
 
 	obj = to_gs_gem_obj(fb->obj[0]);
-	shmem = &obj->base;
 
 	if (obj->resident)
 		return 0;
@@ -287,9 +289,18 @@ int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb)
 	height = fb->height;
 	rowbytes = width * bpp / 8;
 
-	err = shmem->base.funcs->vmap(&shmem->base, &map);
-	if (err)
-		return err;
+	/*
+	 * Keep the CPU mapping for the lifetime of the buffer: this port's
+	 * kernel flushes the whole TLB on every vmap/vunmap, so mapping once
+	 * per upload cripples the machine under fbcon traffic.
+	 */
+	if (!obj->upload_mapped) {
+		err = drm_gem_vmap(&obj->base.base, &obj->upload_map);
+		if (err)
+			return err;
+		obj->upload_mapped = true;
+	}
+	map = obj->upload_map;
 
 	swizzle = gs_fb_swizzle_rb(fb);
 	if (swizzle) {
@@ -303,12 +314,27 @@ int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb)
 	/* The GIF staging page is shared with validated submissions. */
 	mutex_lock(&gs->submit_lock);
 
-	for (y = 0; y < height; y++) {
+	x1 = rowbytes;
+	y1 = height;
+
+	/* Damage rectangles are in pixels; only the changed area is uploaded. */
+	if (damage) {
+		const int qword = 16 * bpp / 8;
+
+		y0 = clamp_t(int, damage->y1, 0, height);
+		y1 = clamp_t(int, damage->y2, 0, height);
+		x0 = clamp_t(int, damage->x1, 0, width) * bpp / 8;
+		x1 = clamp_t(int, damage->x2, 0, width) * bpp / 8;
+		x0 &= ~(u32)(qword - 1);
+		x1 &= ~(u32)(qword - 1);
+	}
+
+	for (y = y0; y < y1; y++) {
 		const u8 *row = map.vaddr + y * fb->pitches[0];
 
-		for (x = 0; x < rowbytes; x += GS_UPLOAD_MAX_QUADS * 16) {
+		for (x = x0; x < x1; x += GS_UPLOAD_MAX_QUADS * 16) {
 			size_t len = min_t(size_t,
-				GS_UPLOAD_MAX_QUADS * 16, rowbytes - x);
+				GS_UPLOAD_MAX_QUADS * 16, x1 - x);
 
 			/* Keep whole quadwords and whole pixels. */
 			len &= ~(size_t)(16 * bpp / 8 - 1);
@@ -332,7 +358,6 @@ out:
 	mutex_unlock(&gs->submit_lock);
 out_unmap:
 	kfree(tmp);
-	shmem->base.funcs->vunmap(&shmem->base, &map);
 	return err;
 }
 
@@ -366,6 +391,8 @@ int gs_fb_vram_info(struct drm_framebuffer *fb, u32 *fbp, u32 *fbw,
 	return 0;
 }
 
+
+
 void gs_set_scanout(struct gs_device *gs, struct drm_framebuffer *fb)
 {
 	struct gs_gem_object *obj;
@@ -384,7 +411,19 @@ void gs_set_scanout(struct gs_device *gs, struct drm_framebuffer *fb)
 
 	fbw = gs_fb_fbw(fb, psm);
 
+	/*
+	 * Both display circuits are pointed at the same buffer: the loader
+	 * leaves circuit 2 enabled in PMODE and that is the circuit which
+	 * scans out reliably at this stage.
+	 */
 	GS_WRITE_DISPFB1(
+		.fbp = gs_vram_block_page(obj->vram),
+		.fbw = fbw,
+		.psm = psm,
+		.dbx = 0,
+		.dby = 0
+	);
+	GS_WRITE_DISPFB2(
 		.fbp = gs_vram_block_page(obj->vram),
 		.fbw = fbw,
 		.psm = psm,
