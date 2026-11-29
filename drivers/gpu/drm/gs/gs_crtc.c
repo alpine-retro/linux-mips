@@ -364,7 +364,21 @@ static struct gs_sync_param vm_to_sp(const struct gs_video_mode *vm)
 	return vm_to_sp_for_synch_gen(vm, gs_synch_gen_for_vck(vm->pixclock));
 }
 
+/*
+ * FIXME: The computed video timing is not yet validated: programming it
+ * leaves the display blank (PCSX2 reports 480i FIELD timing while the
+ * framebuffer is scanned out non-interlaced).  Until the timing tables
+ * have been checked, keep the mode installed by the loader and program
+ * only the display buffer.
+ */
 static int gs_mode_program(const struct gs_video_mode *vm)
+{
+	(void)vm;
+
+	return 0;
+}
+
+static __maybe_unused int gs_mode_program_timing(const struct gs_video_mode *vm)
 {
 	const struct gs_sync_param sp = vm_to_sp(vm);
 	struct gs_smode1 smode1 = sp.smode1;
@@ -377,11 +391,10 @@ static int gs_mode_program(const struct gs_video_mode *vm)
 	gs_write_syncv(sp.syncv);
 
 	gs_write_display1(sp.display);
+	gs_write_display2(sp.display);
 
-	GS_WRITE_PMODE(
-		.en1 = 1,
-		.crtmd = 1
-	);
+	/* Circuit 2 with a fully opaque background. */
+	gs_writeq_pmode(0xff62);
 
 	smode1.prst = 1;
 	gs_write_smode1(smode1);
@@ -394,6 +407,7 @@ static int gs_mode_program(const struct gs_video_mode *vm)
 
 	return 0;
 }
+
 
 static int gs_enable_vblank(struct drm_crtc *crtc)
 {
@@ -408,6 +422,7 @@ static const struct drm_crtc_funcs gs_crtc_funcs = {
 	.enable_vblank		= gs_enable_vblank,
 	.disable_vblank		= gs_disable_vblank,
 	.destroy		= drm_crtc_cleanup,
+	.atomic_create_state	= drm_atomic_helper_crtc_create_state,
 	.set_config		= drm_atomic_helper_set_config,
 	.page_flip		= drm_atomic_helper_page_flip,
 	.atomic_duplicate_state	= drm_atomic_helper_crtc_duplicate_state,
