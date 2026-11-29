@@ -17,6 +17,7 @@
 #include <drm/drm_atomic_state_helper.h>
 
 #include "gs_connector.h"
+#include "gs_vram.h"
 
 static const struct drm_display_mode standard_modes[] = {
 	/* PAL */
@@ -517,9 +518,21 @@ static int gs_get_modes(struct drm_connector *connector)
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(standard_modes); i++) {
-		struct drm_display_mode *mode =
-			drm_mode_duplicate(dev, &standard_modes[i]);
+		struct drm_display_mode *mode;
+		u32 pages;
 
+		/*
+		 * Expose only modes whose 32-bit framebuffer fits in the 4 MiB
+		 * of GS local memory; otherwise a mode pick can end up failing
+		 * at framebuffer creation time.
+		 */
+		pages = gs_vram_pages(gs_psm_ct32,
+				      standard_modes[i].hdisplay,
+				      standard_modes[i].vdisplay);
+		if (!pages || pages > GS_PAGE_COUNT)
+			continue;
+
+		mode = drm_mode_duplicate(dev, &standard_modes[i]);
 		if (mode != NULL) {
 			drm_mode_probed_add(connector, mode);
 			count++;
@@ -527,7 +540,7 @@ static int gs_get_modes(struct drm_connector *connector)
 			dev_dbg(dev->dev, "Failed to duplicate mode\n");
 	}
 
-	drm_set_preferred_mode(connector, 576, 460);	/* FIXME: PAL */
+	drm_set_preferred_mode(connector, 640, 480);
 
 	return count;
 }
