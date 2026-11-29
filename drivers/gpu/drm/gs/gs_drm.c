@@ -39,6 +39,9 @@
 #include "gs_mode.h"
 #include "gs_pipe.h"
 
+int gs_fbdev_probe(struct drm_fb_helper *helper,
+		   struct drm_fb_helper_surface_size *sizes);
+
 /* 512 KiB staging buffer, enough for a maximum-size GIF image packet. */
 #define GS_PACKAGE_ORDER 7
 
@@ -54,7 +57,7 @@ static struct drm_driver gs_driver = {
 	.ioctls			 = gs_ioctls,
 	.num_ioctls		 = GS_IOCTL_COUNT,
 	DRM_GEM_SHMEM_DRIVER_OPS,
-	DRM_FBDEV_SHMEM_DRIVER_OPS,
+	.fbdev_probe		 = gs_fbdev_probe,
 	.gem_create_object	 = gs_gem_create_object,
 
 	.name		 = "gs",

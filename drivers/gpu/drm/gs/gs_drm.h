@@ -110,6 +110,10 @@ struct gs_device {
 	} kick;
 
 	struct drm_framebuffer *scanout;
+
+	/* System-memory shadow handed to fbcon instead of the GEM vmap. */
+	void *fbdev_shadow;
+	unsigned long fbdev_shadow_size;
 };
 
 #endif /* GS_DRM_H */

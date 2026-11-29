@@ -7,6 +7,7 @@
 
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/mm.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
@@ -258,6 +259,7 @@ int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb,
 {
 	struct gs_gem_object *obj;
 	struct iosys_map map;
+	const u8 *base = NULL;
 	struct gs_vram_block *block;
 	u32 width, height, bpp, rowbytes, x, y;
 	u32 x0 = 0, x1, y0 = 0, y1;
@@ -302,6 +304,19 @@ int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb,
 	}
 	map = obj->upload_map;
 
+	/*
+	 * Prefer the direct-mapped pages over the vmap: vmalloc accesses from
+	 * kernel threads are unreliable on this port, and fbcon traffic goes
+	 * through this path.
+	 */
+	if (fb->obj[0]) {
+		struct drm_gem_shmem_object *shmem =
+			to_drm_gem_shmem_obj(fb->obj[0]);
+
+		if (shmem->pages)
+			base = page_address(shmem->pages[0]);
+	}
+
 	swizzle = gs_fb_swizzle_rb(fb);
 	if (swizzle) {
 		tmp = kmalloc(GS_UPLOAD_MAX_QUADS * 16, GFP_KERNEL);
@@ -330,7 +345,7 @@ int gs_upload_fb(struct gs_device *gs, struct drm_framebuffer *fb,
 	}
 
 	for (y = y0; y < y1; y++) {
-		const u8 *row = map.vaddr + y * fb->pitches[0];
+		const u8 *row = base + y * fb->pitches[0];
 
 		for (x = x0; x < x1; x += GS_UPLOAD_MAX_QUADS * 16) {
 			size_t len = min_t(size_t,
@@ -410,6 +425,7 @@ void gs_set_scanout(struct gs_device *gs, struct drm_framebuffer *fb)
 		return;
 
 	fbw = gs_fb_fbw(fb, psm);
+
 
 	/*
 	 * Both display circuits are pointed at the same buffer: the loader

@@ -427,6 +427,14 @@ static void plot(int x, int y, bool v)
 	gif_write_FIXME(packages, ARRAY_SIZE(packages));
 }
 
+static bool gs_prom_console_off;
+
+/* Hand the screen over to fbcon; from here on prom output stays off-screen. */
+void gs_prom_console_disable(void)
+{
+	gs_prom_console_off = true;
+}
+
 void prom_putchar(char c)
 {
 	static int row = 4, col = 0;
@@ -434,6 +442,9 @@ void prom_putchar(char c)
 	int x, y;
 
 	if (!IS_ENABLED(CONFIG_EARLY_PRINTK))
+		return;
+
+	if (gs_prom_console_off)
 		return;
 
 	if (IS_ENABLED(CONFIG_SERIAL_PS2_UART_CONSOLE))
