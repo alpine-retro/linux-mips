@@ -228,9 +228,25 @@ struct mips_abi;
  */
 struct thread_struct {
 	/* Saved main processor registers. */
+#ifdef CONFIG_CPU_HAS_64BIT_USER_GPRS
+	u64 reg16;
+	u64 reg17, reg18, reg19, reg20, reg21, reg22, reg23;
+	u64 reg29, reg30, reg31;
+#else
 	unsigned long reg16;
 	unsigned long reg17, reg18, reg19, reg20, reg21, reg22, reg23;
 	unsigned long reg29, reg30, reg31;
+#endif
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * Bits 127..64 of the callee-saved GPRs.  They are part of the
+	 * user register state on the R5900 and have to survive a context
+	 * switch just like the low halves above.
+	 */
+	u64 reg16_hi, reg17_hi, reg18_hi, reg19_hi;
+	u64 reg20_hi, reg21_hi, reg22_hi, reg23_hi;
+	u64 reg30_hi;
+#endif
 
 	/* Saved cp0 stuff. */
 	unsigned long cp0_status;
@@ -296,6 +312,21 @@ struct thread_struct {
 # define FPU_INIT
 #endif
 
+#ifdef CONFIG_CPU_R5900
+# define GPR_HI_INIT						\
+	.reg16_hi		= 0,				\
+	.reg17_hi		= 0,				\
+	.reg18_hi		= 0,				\
+	.reg19_hi		= 0,				\
+	.reg20_hi		= 0,				\
+	.reg21_hi		= 0,				\
+	.reg22_hi		= 0,				\
+	.reg23_hi		= 0,				\
+	.reg30_hi		= 0,
+#else
+# define GPR_HI_INIT
+#endif
+
 #define INIT_THREAD  {						\
 	/*							\
 	 * Saved main processor registers			\
@@ -311,6 +342,7 @@ struct thread_struct {
 	.reg29			= 0,				\
 	.reg30			= 0,				\
 	.reg31			= 0,				\
+	GPR_HI_INIT						\
 	/*							\
 	 * Saved cp0 stuff					\
 	 */							\
@@ -401,6 +433,16 @@ extern int mips_set_process_fp_mode(struct task_struct *task,
 
 #define GET_FP_MODE(task)		mips_get_process_fp_mode(task)
 #define SET_FP_MODE(task,value)		mips_set_process_fp_mode(task, value)
+
+#if defined(CONFIG_CPU_R5900) && defined(CONFIG_MIPS_FP_SUPPORT)
+/*
+ * Functions implementing the PR_GET_R5900_FPU & PR_SET_R5900_FPU options to
+ * the prctl syscall.
+ */
+extern int mips_get_r5900_fpu_mode(struct task_struct *task);
+extern int mips_set_r5900_fpu_mode(struct task_struct *task,
+				   unsigned long value);
+#endif
 
 void show_registers(struct pt_regs *regs);
 

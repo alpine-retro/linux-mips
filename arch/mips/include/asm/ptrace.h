@@ -25,6 +25,12 @@
  * If you add a register here, also add it to regoffset_table[] in
  * arch/mips/kernel/ptrace.c.
  */
+#ifdef CONFIG_CPU_HAS_64BIT_USER_GPRS
+typedef u64 mips_gpr_t;
+#else
+typedef unsigned long mips_gpr_t;
+#endif
+
 struct pt_regs {
 #ifdef CONFIG_32BIT
 	/* Saved syscall stack arguments; entries 0-3 unused. */
@@ -32,12 +38,28 @@ struct pt_regs {
 #endif
 
 	/* Saved main processor registers. */
-	unsigned long regs[32];
+	mips_gpr_t regs[32];
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * Bits 127..64 of the 128-bit MMI registers.  cfi_st/cfi_ld in
+	 * stackframe.h keep regs_hi[] immediately after regs[] and locate
+	 * the upper half of register n at PT_Rn + sizeof(regs).
+	 */
+	u64 regs_hi[32];
+#endif
 
 	/* Saved special registers. */
 	unsigned long cp0_status;
+#ifdef CONFIG_CPU_R5900
+	/* The R5900 HI/LO registers are 64-bit even though the DMULT and
+	 * DDIV instructions are not implemented.
+	 */
+	u64 hi;
+	u64 lo;
+#else
 	unsigned long hi;
 	unsigned long lo;
+#endif
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 	unsigned long acx;
 #endif
@@ -56,6 +78,62 @@ struct pt_regs {
 	unsigned long __last[0];
 } __aligned(8);
 
+/*
+ * GPR accessors.  On CPUs with 64-bit user GPRs the kernel pointer width
+ * must not be used to access user registers.
+ */
+static inline u64 gpr_read64(const struct pt_regs *regs, unsigned int n)
+{
+	return regs->regs[n];
+}
+
+static inline u32 gpr_read32(const struct pt_regs *regs, unsigned int n)
+{
+	return (u32)regs->regs[n];
+}
+
+static inline void gpr_write64(struct pt_regs *regs, unsigned int n, u64 val)
+{
+	regs->regs[n] = val;
+}
+
+/*
+ * 32-bit results on MIPS64-capable CPUs are sign extended.  Use
+ * gpr_write32u() for instructions whose result is architecturally
+ * zero extended instead.
+ */
+static inline void gpr_write32(struct pt_regs *regs, unsigned int n, u32 val)
+{
+	regs->regs[n] = (s32)val;
+}
+
+static inline void gpr_write32u(struct pt_regs *regs, unsigned int n, u32 val)
+{
+	regs->regs[n] = val;
+}
+
+#ifdef CONFIG_CPU_R5900
+struct mips_gpr128 {
+	u64 lo;
+	u64 hi;
+};
+
+static inline struct mips_gpr128 gpr_read128(const struct pt_regs *regs,
+					     unsigned int n)
+{
+	struct mips_gpr128 val = { regs->regs[n], regs->regs_hi[n] };
+
+	return val;
+}
+
+static inline void gpr_write128(struct pt_regs *regs, unsigned int n,
+				struct mips_gpr128 val)
+{
+	regs->regs[n] = val.lo;
+	regs->regs_hi[n] = val.hi;
+}
+#endif
+
 static inline unsigned long kernel_stack_pointer(struct pt_regs *regs)
 {
 	return regs->regs[29];
@@ -71,7 +149,7 @@ static inline void instruction_pointer_set(struct pt_regs *regs,
 /* Query offset/name of register from its name/offset */
 extern int regs_query_register_offset(const char *name);
 #define MAX_REG_OFFSET \
-	(offsetof(struct pt_regs, __last) - sizeof(unsigned long))
+	(offsetof(struct pt_regs, __last) - sizeof(mips_gpr_t))
 
 /**
  * regs_get_register() - get register value from its offset

@@ -94,7 +94,7 @@ int __mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 				dec_insn.next_pc_inc;
 			fallthrough;
 		case mm_bltz_op:
-			if ((long)regs->regs[insn.mm_i_format.rs] < 0)
+			if ((s64)regs->regs[insn.mm_i_format.rs] < 0)
 				*contpc = regs->cp0_epc +
 					dec_insn.pc_inc +
 					(insn.mm_i_format.simmediate << 1);
@@ -110,7 +110,7 @@ int __mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 					dec_insn.next_pc_inc;
 			fallthrough;
 		case mm_bgez_op:
-			if ((long)regs->regs[insn.mm_i_format.rs] >= 0)
+			if ((s64)regs->regs[insn.mm_i_format.rs] >= 0)
 				*contpc = regs->cp0_epc +
 					dec_insn.pc_inc +
 					(insn.mm_i_format.simmediate << 1);
@@ -120,7 +120,7 @@ int __mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 					dec_insn.next_pc_inc;
 			return 1;
 		case mm_blez_op:
-			if ((long)regs->regs[insn.mm_i_format.rs] <= 0)
+			if ((s64)regs->regs[insn.mm_i_format.rs] <= 0)
 				*contpc = regs->cp0_epc +
 					dec_insn.pc_inc +
 					(insn.mm_i_format.simmediate << 1);
@@ -130,7 +130,7 @@ int __mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 					dec_insn.next_pc_inc;
 			return 1;
 		case mm_bgtz_op:
-			if ((long)regs->regs[insn.mm_i_format.rs] <= 0)
+			if ((s64)regs->regs[insn.mm_i_format.rs] <= 0)
 				*contpc = regs->cp0_epc +
 					dec_insn.pc_inc +
 					(insn.mm_i_format.simmediate << 1);
@@ -187,7 +187,7 @@ int __mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 		}
 		break;
 	case mm_beqz16_op:
-		if ((long)regs->regs[reg16to32map[insn.mm_b1_format.rs]] == 0)
+		if ((s64)regs->regs[reg16to32map[insn.mm_b1_format.rs]] == 0)
 			*contpc = regs->cp0_epc +
 				dec_insn.pc_inc +
 				(insn.mm_b1_format.simmediate << 1);
@@ -196,7 +196,7 @@ int __mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 				dec_insn.pc_inc + dec_insn.next_pc_inc;
 		return 1;
 	case mm_bnez16_op:
-		if ((long)regs->regs[reg16to32map[insn.mm_b1_format.rs]] != 0)
+		if ((s64)regs->regs[reg16to32map[insn.mm_b1_format.rs]] != 0)
 			*contpc = regs->cp0_epc +
 				dec_insn.pc_inc +
 				(insn.mm_b1_format.simmediate << 1);
@@ -455,7 +455,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 				goto sigill_r2r6;
 			fallthrough;
 		case bltz_op:
-			if ((long)regs->regs[insn.i_format.rs] < 0) {
+			if ((s64)regs->regs[insn.i_format.rs] < 0) {
 				epc = epc + 4 + (insn.i_format.simmediate << 2);
 				if (insn.i_format.rt == bltzl_op)
 					ret = BRANCH_LIKELY_TAKEN;
@@ -469,7 +469,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 				goto sigill_r2r6;
 			fallthrough;
 		case bgez_op:
-			if ((long)regs->regs[insn.i_format.rs] >= 0) {
+			if ((s64)regs->regs[insn.i_format.rs] >= 0) {
 				epc = epc + 4 + (insn.i_format.simmediate << 2);
 				if (insn.i_format.rt == bgezl_op)
 					ret = BRANCH_LIKELY_TAKEN;
@@ -501,7 +501,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 				break;
 			}
 			/* Now do the real thing for non-R6 BLTZAL{,L} */
-			if ((long)regs->regs[insn.i_format.rs] < 0) {
+			if ((s64)regs->regs[insn.i_format.rs] < 0) {
 				epc = epc + 4 + (insn.i_format.simmediate << 2);
 				if (insn.i_format.rt == bltzall_op)
 					ret = BRANCH_LIKELY_TAKEN;
@@ -533,7 +533,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 				break;
 			}
 			/* Now do the real thing for non-R6 BGEZAL{,L} */
-			if ((long)regs->regs[insn.i_format.rs] >= 0) {
+			if ((s64)regs->regs[insn.i_format.rs] >= 0) {
 				epc = epc + 4 + (insn.i_format.simmediate << 2);
 				if (insn.i_format.rt == bgezall_op)
 					ret = BRANCH_LIKELY_TAKEN;
@@ -634,7 +634,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 			break;
 		}
 		/* rt field assumed to be zero */
-		if ((long)regs->regs[insn.i_format.rs] <= 0) {
+		if ((s64)regs->regs[insn.i_format.rs] <= 0) {
 			epc = epc + 4 + (insn.i_format.simmediate << 2);
 			if (insn.i_format.opcode == blezl_op)
 				ret = BRANCH_LIKELY_TAKEN;
@@ -671,7 +671,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 		}
 
 		/* rt field assumed to be zero */
-		if ((long)regs->regs[insn.i_format.rs] > 0) {
+		if ((s64)regs->regs[insn.i_format.rs] > 0) {
 			epc = epc + 4 + (insn.i_format.simmediate << 2);
 			if (insn.i_format.opcode == bgtzl_op)
 				ret = BRANCH_LIKELY_TAKEN;

@@ -59,6 +59,10 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 	regs->cp0_status = status;
 	lose_fpu(0);
 	clear_thread_flag(TIF_MSA_CTX_LIVE);
+#ifdef CONFIG_CPU_R5900
+	/* A new program starts on the FPU emulator unless it opts in. */
+	clear_thread_flag(TIF_R5900_FPU);
+#endif
 	clear_used_math();
 #ifdef CONFIG_MIPS_FP_SUPPORT
 	atomic_set(&current->thread.bd_emu_frame, BD_EMUFRAME_NONE);
@@ -66,6 +70,10 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 	init_dsp();
 	regs->cp0_epc = pc;
 	regs->regs[29] = sp;
+#ifdef CONFIG_CPU_R5900
+	/* The MMI upper halves are not part of the new program's state. */
+	memset(regs->regs_hi, 0, sizeof(regs->regs_hi));
+#endif
 }
 
 void exit_thread(struct task_struct *tsk)
@@ -102,6 +110,23 @@ int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
 	return 0;
 }
 
+#ifdef CONFIG_CPU_HAS_64BIT_USER_GPRS
+/*
+ * Kernel addresses are used in 32-bit sign-extended form on a 64-bit GPR
+ * CPU.  Store them that way for cpu_restore_nonscratch(), which loads the
+ * saved registers with LD.
+ */
+static inline void thread_set_gpr(u64 *reg, unsigned long val)
+{
+	*reg = (s64)(s32)val;
+}
+#else
+static inline void thread_set_gpr(unsigned long *reg, unsigned long val)
+{
+	*reg = val;
+}
+#endif
+
 /*
  * Copy architecture-specific thread state
  */
@@ -134,14 +159,23 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
 	clear_tsk_thread_flag(p, TIF_FPUBOUND);
 #endif /* CONFIG_MIPS_MT_FPAFF */
 
+
 	if (unlikely(args->fn)) {
 		/* kernel thread */
 		unsigned long status = p->thread.cp0_status;
 		memset(childregs, 0, sizeof(struct pt_regs));
-		p->thread.reg16 = (unsigned long)args->fn;
-		p->thread.reg17 = (unsigned long)args->fn_arg;
-		p->thread.reg29 = childksp;
-		p->thread.reg31 = (unsigned long) ret_from_kernel_thread;
+		thread_set_gpr(&p->thread.reg16, (unsigned long)args->fn);
+		thread_set_gpr(&p->thread.reg17, (unsigned long)args->fn_arg);
+#ifdef CONFIG_CPU_R5900
+		/*
+		 * The child must not inherit the parent's MMI state in the
+		 * upper halves of the argument registers.
+		 */
+		p->thread.reg16_hi = 0;
+		p->thread.reg17_hi = 0;
+#endif
+		thread_set_gpr(&p->thread.reg29, childksp);
+		thread_set_gpr(&p->thread.reg31, (unsigned long)ret_from_kernel_thread);
 #if defined(CONFIG_CPU_R3000)
 		status = (status & ~(ST0_KUP | ST0_IEP | ST0_IEC)) |
 			 ((status & (ST0_KUC | ST0_IEC)) << 2);
@@ -156,11 +190,19 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
 	*childregs = *regs;
 	childregs->regs[7] = 0; /* Clear error flag */
 	childregs->regs[2] = 0; /* Child gets zero as return value */
-	if (usp)
+#ifdef CONFIG_CPU_R5900
+	childregs->regs_hi[7] = 0;
+	childregs->regs_hi[2] = 0;
+#endif
+	if (usp) {
 		childregs->regs[29] = usp;
+#ifdef CONFIG_CPU_R5900
+		childregs->regs_hi[29] = 0;
+#endif
+	}
 
-	p->thread.reg29 = (unsigned long) childregs;
-	p->thread.reg31 = (unsigned long) ret_from_fork;
+	thread_set_gpr(&p->thread.reg29, (unsigned long)childregs);
+	thread_set_gpr(&p->thread.reg31, (unsigned long)ret_from_fork);
 
 	childregs->cp0_status &= ~(ST0_CU2|ST0_CU1);
 
@@ -535,7 +577,7 @@ static unsigned long thread_saved_pc(struct task_struct *tsk)
 		return t->reg31;
 	if (schedule_mfi.pc_offset < 0)
 		return 0;
-	return ((unsigned long *)t->reg29)[schedule_mfi.pc_offset];
+	return ((unsigned long *)(unsigned long)t->reg29)[schedule_mfi.pc_offset];
 }
 
 
@@ -868,6 +910,41 @@ int mips_set_process_fp_mode(struct task_struct *task, unsigned int value)
 
 	return 0;
 }
+
+#if defined(CONFIG_CPU_R5900) && defined(CONFIG_MIPS_FP_SUPPORT)
+/*
+ * Per-process selector for the native R5900 FPU.
+ *
+ * By default userland keeps using the in-kernel IEEE 754 emulator, exactly
+ * as on an FPU-less MIPS CPU.  A process may switch all of its threads to
+ * the hardware FPU with prctl(PR_SET_R5900_FPU, 1).  No cross-CPU flush is
+ * required: threads that still have CU1 enabled keep running on the
+ * hardware until they are switched out (lose_fpu() saves their state), and
+ * threads which gain the mode start using the FPU lazily on their next
+ * COP1 trap through __own_fpu().
+ */
+int mips_get_r5900_fpu_mode(struct task_struct *task)
+{
+	return test_tsk_thread_flag(task, TIF_R5900_FPU) ? 1 : 0;
+}
+
+int mips_set_r5900_fpu_mode(struct task_struct *task, unsigned long value)
+{
+	struct task_struct *t;
+
+	if (value > 1)
+		return -EINVAL;
+
+	for_each_thread(task, t) {
+		if (value)
+			set_tsk_thread_flag(t, TIF_R5900_FPU);
+		else
+			clear_tsk_thread_flag(t, TIF_R5900_FPU);
+	}
+
+	return 0;
+}
+#endif /* CONFIG_CPU_R5900 && CONFIG_MIPS_FP_SUPPORT */
 
 #if defined(CONFIG_32BIT) || defined(CONFIG_MIPS32_O32)
 void mips_dump_regs32(u32 *uregs, const struct pt_regs *regs)

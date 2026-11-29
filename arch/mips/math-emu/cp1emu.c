@@ -465,7 +465,7 @@ int isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 				break;
 			fallthrough;
 		case bltz_op:
-			if ((long)regs->regs[insn.i_format.rs] < 0)
+			if ((s64)regs->regs[insn.i_format.rs] < 0)
 				*contpc = regs->cp0_epc +
 					dec_insn.pc_inc +
 					(insn.i_format.simmediate << 2);
@@ -489,7 +489,7 @@ int isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 				break;
 			fallthrough;
 		case bgez_op:
-			if ((long)regs->regs[insn.i_format.rs] >= 0)
+			if ((s64)regs->regs[insn.i_format.rs] >= 0)
 				*contpc = regs->cp0_epc +
 					dec_insn.pc_inc +
 					(insn.i_format.simmediate << 2);
@@ -575,7 +575,7 @@ int isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 
 			return 1;
 		}
-		if ((long)regs->regs[insn.i_format.rs] <= 0)
+		if ((s64)regs->regs[insn.i_format.rs] <= 0)
 			*contpc = regs->cp0_epc +
 				dec_insn.pc_inc +
 				(insn.i_format.simmediate << 2);
@@ -614,7 +614,7 @@ int isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 			return 1;
 		}
 
-		if ((long)regs->regs[insn.i_format.rs] > 0)
+		if ((s64)regs->regs[insn.i_format.rs] > 0)
 			*contpc = regs->cp0_epc +
 				dec_insn.pc_inc +
 				(insn.i_format.simmediate << 2);
@@ -1047,7 +1047,7 @@ emul:
 	MIPS_FPU_EMU_INC_STATS(emulated);
 	switch (MIPSInst_OPCODE(ir)) {
 	case ldc1_op:
-		dva = (u64 __user *) (xcp->regs[MIPSInst_RS(ir)] +
+		dva = (u64 __user *)(unsigned long)(xcp->regs[MIPSInst_RS(ir)] +
 				     MIPSInst_SIMM(ir));
 		MIPS_FPU_EMU_INC_STATS(loads);
 
@@ -1065,7 +1065,7 @@ emul:
 		break;
 
 	case sdc1_op:
-		dva = (u64 __user *) (xcp->regs[MIPSInst_RS(ir)] +
+		dva = (u64 __user *)(unsigned long)(xcp->regs[MIPSInst_RS(ir)] +
 				      MIPSInst_SIMM(ir));
 		MIPS_FPU_EMU_INC_STATS(stores);
 		DIFROMREG(dval, MIPSInst_RT(ir));
@@ -1082,7 +1082,7 @@ emul:
 		break;
 
 	case lwc1_op:
-		wva = (u32 __user *) (xcp->regs[MIPSInst_RS(ir)] +
+		wva = (u32 __user *)(unsigned long)(xcp->regs[MIPSInst_RS(ir)] +
 				      MIPSInst_SIMM(ir));
 		MIPS_FPU_EMU_INC_STATS(loads);
 		if (!access_ok(wva, sizeof(u32))) {
@@ -1099,7 +1099,7 @@ emul:
 		break;
 
 	case swc1_op:
-		wva = (u32 __user *) (xcp->regs[MIPSInst_RS(ir)] +
+		wva = (u32 __user *)(unsigned long)(xcp->regs[MIPSInst_RS(ir)] +
 				      MIPSInst_SIMM(ir));
 		MIPS_FPU_EMU_INC_STATS(stores);
 		SIFROMREG(wval, MIPSInst_RT(ir));
@@ -1477,7 +1477,7 @@ static int fpux_emu(struct pt_regs *xcp, struct mips_fpu_struct *ctx,
 
 		switch (MIPSInst_FUNC(ir)) {
 		case lwxc1_op:
-			va = (void __user *) (xcp->regs[MIPSInst_FR(ir)] +
+			va = (void __user *)(unsigned long)(xcp->regs[MIPSInst_FR(ir)] +
 				xcp->regs[MIPSInst_FT(ir)]);
 
 			MIPS_FPU_EMU_INC_STATS(loads);
@@ -1495,7 +1495,7 @@ static int fpux_emu(struct pt_regs *xcp, struct mips_fpu_struct *ctx,
 			break;
 
 		case swxc1_op:
-			va = (void __user *) (xcp->regs[MIPSInst_FR(ir)] +
+			va = (void __user *)(unsigned long)(xcp->regs[MIPSInst_FR(ir)] +
 				xcp->regs[MIPSInst_FT(ir)]);
 
 			MIPS_FPU_EMU_INC_STATS(stores);
@@ -1586,7 +1586,7 @@ static int fpux_emu(struct pt_regs *xcp, struct mips_fpu_struct *ctx,
 
 		switch (MIPSInst_FUNC(ir)) {
 		case ldxc1_op:
-			va = (void __user *) (xcp->regs[MIPSInst_FR(ir)] +
+			va = (void __user *)(unsigned long)(xcp->regs[MIPSInst_FR(ir)] +
 				xcp->regs[MIPSInst_FT(ir)]);
 
 			MIPS_FPU_EMU_INC_STATS(loads);
@@ -1604,7 +1604,7 @@ static int fpux_emu(struct pt_regs *xcp, struct mips_fpu_struct *ctx,
 			break;
 
 		case sdxc1_op:
-			va = (void __user *) (xcp->regs[MIPSInst_FR(ir)] +
+			va = (void __user *)(unsigned long)(xcp->regs[MIPSInst_FR(ir)] +
 				xcp->regs[MIPSInst_FT(ir)]);
 
 			MIPS_FPU_EMU_INC_STATS(stores);

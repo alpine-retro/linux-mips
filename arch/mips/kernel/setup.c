@@ -763,13 +763,22 @@ static void __init setup_rng_seed(void)
 
 void __init setup_arch(char **cmdline_p)
 {
+#ifdef CONFIG_SONY_PS2
+	prom_putchar('A');
+#endif
 	cpu_probe();
 	mips_cm_probe();
 	prom_init();
+#ifdef CONFIG_SONY_PS2
+	prom_putchar('P');
+#endif
 
 	setup_early_fdc_console();
 #ifdef CONFIG_EARLY_PRINTK
 	setup_early_printk();
+#ifdef CONFIG_SONY_PS2
+	prom_putchar('C');
+#endif
 #endif
 	cpu_report();
 	if (IS_ENABLED(CONFIG_CPU_R4X00_BUGS64))

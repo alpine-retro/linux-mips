@@ -67,6 +67,44 @@ LEAF(_save_fp_context)
 	.set	hardfloat
 	li	v0, 0					# assume success
 	cfc1	t1, fcr31
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * The R5900 FPU has 32 single-precision registers and no LDC1/SDC1,
+	 * so store each even/odd pair with two 32-bit accesses.
+	 */
+	EX(swc1 $f0, 0(a0))
+	EX(swc1 $f1, 4(a0))
+	EX(swc1 $f2, 16(a0))
+	EX(swc1 $f3, 20(a0))
+	EX(swc1 $f4, 32(a0))
+	EX(swc1 $f5, 36(a0))
+	EX(swc1 $f6, 48(a0))
+	EX(swc1 $f7, 52(a0))
+	EX(swc1 $f8, 64(a0))
+	EX(swc1 $f9, 68(a0))
+	EX(swc1 $f10, 80(a0))
+	EX(swc1 $f11, 84(a0))
+	EX(swc1 $f12, 96(a0))
+	EX(swc1 $f13, 100(a0))
+	EX(swc1 $f14, 112(a0))
+	EX(swc1 $f15, 116(a0))
+	EX(swc1 $f16, 128(a0))
+	EX(swc1 $f17, 132(a0))
+	EX(swc1 $f18, 144(a0))
+	EX(swc1 $f19, 148(a0))
+	EX(swc1 $f20, 160(a0))
+	EX(swc1 $f21, 164(a0))
+	EX(swc1 $f22, 176(a0))
+	EX(swc1 $f23, 180(a0))
+	EX(swc1 $f24, 192(a0))
+	EX(swc1 $f25, 196(a0))
+	EX(swc1 $f26, 208(a0))
+	EX(swc1 $f27, 212(a0))
+	EX(swc1 $f28, 224(a0))
+	EX(swc1 $f29, 228(a0))
+	EX(swc1 $f30, 240(a0))
+	EX(swc1 $f31, 244(a0))
+#else
 	EX2(s.d $f0, 0(a0))
 	EX2(s.d $f2, 16(a0))
 	EX2(s.d $f4, 32(a0))
@@ -83,6 +121,7 @@ LEAF(_save_fp_context)
 	EX2(s.d $f26, 208(a0))
 	EX2(s.d $f28, 224(a0))
 	EX2(s.d $f30, 240(a0))
+#endif
 	jr	ra
 	 EX(sw	t1, (a1))
 	.set	pop
@@ -101,6 +140,40 @@ LEAF(_restore_fp_context)
 	.set	hardfloat
 	li	v0, 0					# assume success
 	EX(lw t0, (a1))
+#ifdef CONFIG_CPU_R5900
+	EX(lwc1 $f0, 0(a0))
+	EX(lwc1 $f1, 4(a0))
+	EX(lwc1 $f2, 16(a0))
+	EX(lwc1 $f3, 20(a0))
+	EX(lwc1 $f4, 32(a0))
+	EX(lwc1 $f5, 36(a0))
+	EX(lwc1 $f6, 48(a0))
+	EX(lwc1 $f7, 52(a0))
+	EX(lwc1 $f8, 64(a0))
+	EX(lwc1 $f9, 68(a0))
+	EX(lwc1 $f10, 80(a0))
+	EX(lwc1 $f11, 84(a0))
+	EX(lwc1 $f12, 96(a0))
+	EX(lwc1 $f13, 100(a0))
+	EX(lwc1 $f14, 112(a0))
+	EX(lwc1 $f15, 116(a0))
+	EX(lwc1 $f16, 128(a0))
+	EX(lwc1 $f17, 132(a0))
+	EX(lwc1 $f18, 144(a0))
+	EX(lwc1 $f19, 148(a0))
+	EX(lwc1 $f20, 160(a0))
+	EX(lwc1 $f21, 164(a0))
+	EX(lwc1 $f22, 176(a0))
+	EX(lwc1 $f23, 180(a0))
+	EX(lwc1 $f24, 192(a0))
+	EX(lwc1 $f25, 196(a0))
+	EX(lwc1 $f26, 208(a0))
+	EX(lwc1 $f27, 212(a0))
+	EX(lwc1 $f28, 224(a0))
+	EX(lwc1 $f29, 228(a0))
+	EX(lwc1 $f30, 240(a0))
+	EX(lwc1 $f31, 244(a0))
+#else
 	EX2(l.d $f0, 0(a0))
 	EX2(l.d $f2, 16(a0))
 	EX2(l.d $f4, 32(a0))
@@ -117,6 +190,7 @@ LEAF(_restore_fp_context)
 	EX2(l.d $f26, 208(a0))
 	EX2(l.d $f28, 224(a0))
 	EX2(l.d $f30, 240(a0))
+#endif
 	jr	ra
 	 ctc1	t0, fcr31
 	.set	pop

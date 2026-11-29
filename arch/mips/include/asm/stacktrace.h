@@ -28,8 +28,20 @@ static inline unsigned long unwind_stack(struct task_struct *task,
 #define STR_LONG_L    __stringify(LONG_L)
 #define STR_LONGSIZE  __stringify(LONGSIZE)
 
+#ifdef CONFIG_CPU_HAS_64BIT_USER_GPRS
+#define STR_GPR_S     "sd"
+#define STR_GPR_L     "ld"
+#define STR_GPRSIZE   "8"
+#define STR_GPR_MODE  ".set mips3\n\t"
+#else
+#define STR_GPR_S     STR_LONG_S
+#define STR_GPR_L     STR_LONG_L
+#define STR_GPRSIZE   STR_LONGSIZE
+#define STR_GPR_MODE  ""
+#endif
+
 #define STORE_ONE_REG(r) \
-    STR_LONG_S   " $" __stringify(r)",("STR_LONGSIZE"*"__stringify(r)")(%1)\n\t"
+    STR_GPR_S   " $" __stringify(r)",("STR_GPRSIZE"*"__stringify(r)")(%1)\n\t"
 
 static __always_inline void prepare_frametrace(struct pt_regs *regs)
 {
@@ -43,8 +55,9 @@ static __always_inline void prepare_frametrace(struct pt_regs *regs)
 	__asm__ __volatile__(
 		".set push\n\t"
 		".set noat\n\t"
+		STR_GPR_MODE
 		/* Store $1 so we can use it */
-		STR_LONG_S " $1,"STR_LONGSIZE"(%1)\n\t"
+		STR_GPR_S " $1,"STR_GPRSIZE"(%1)\n\t"
 		/* Store the PC */
 		"1: " STR_PTR_LA " $1, 1b\n\t"
 		STR_LONG_S " $1,%0\n\t"
@@ -79,7 +92,7 @@ static __always_inline void prepare_frametrace(struct pt_regs *regs)
 		STORE_ONE_REG(30)
 		STORE_ONE_REG(31)
 		/* Restore $1 */
-		STR_LONG_L " $1,"STR_LONGSIZE"(%1)\n\t"
+		STR_GPR_L " $1,"STR_GPRSIZE"(%1)\n\t"
 		".set pop\n\t"
 		: "=m" (regs->cp0_epc)
 		: "r" (regs->regs)

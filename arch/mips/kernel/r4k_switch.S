@@ -32,7 +32,7 @@
 	mfc0	t1, CP0_STATUS
 	LONG_S	t1, THREAD_STATUS(a0)
 	cpu_save_nonscratch a0
-	LONG_S	ra, THREAD_REG31(a0)
+	GPR_S	ra, THREAD_REG31(a0)
 
 #if defined(CONFIG_STACKPROTECTOR) && !defined(CONFIG_SMP)
 	PTR_LA	t8, __stack_chk_guard

@@ -1043,6 +1043,10 @@ static void __init print_kernel_cmdline(const char *cmdline)
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
 void start_kernel(void)
 {
+#ifdef CONFIG_SONY_PS2
+	{ extern void prom_putchar(char); prom_putchar('S'); }
+#endif
+
 	char *command_line;
 	char *after_dashes;
 

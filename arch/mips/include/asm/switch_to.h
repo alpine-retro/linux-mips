@@ -34,6 +34,7 @@ extern asmlinkage struct task_struct *resume(struct task_struct *prev,
 
 extern unsigned int ll_bit;
 extern struct task_struct *ll_task;
+extern unsigned long ll_addr;
 
 #ifdef CONFIG_MIPS_MT_FPAFF
 
@@ -76,8 +77,10 @@ do {									\
 } while (0)
 
 #define __clear_software_ll_bit() do {					\
-	if (!__builtin_constant_p(cpu_has_llsc) || !cpu_has_llsc)	\
+	if (!__builtin_constant_p(cpu_has_llsc) || !cpu_has_llsc) {	\
 		ll_bit = 0;						\
+		ll_addr = 0;						\
+	}								\
 } while (0)
 
 /*

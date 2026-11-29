@@ -1721,6 +1721,7 @@ config CPU_R5900
 	bool "R5900"
 	depends on SYS_HAS_CPU_R5900
 	select CPU_SUPPORTS_32BIT_KERNEL
+	select CPU_HAS_64BIT_USER_GPRS
 	select IRQ_MIPS_CPU
 	help
 	  Toshiba R5900 processor (Emotion Engine in the Sony PlayStation 2).
@@ -2441,6 +2442,14 @@ config CPU_HAS_SYNC
 	bool
 	depends on !CPU_R3000
 	default y
+
+config CPU_HAS_64BIT_USER_GPRS
+	bool
+	help
+	  The CPU implements 64-bit general purpose registers even though the
+	  kernel itself is built for a 32-bit address space.  User registers
+	  are saved and restored as 64-bit values, and their upper halves
+	  survive exceptions and context switches.
 
 #
 # CPU non-features

@@ -416,4 +416,12 @@ struct prctl_mm_map {
 # define PR_CFI_DISABLE		_BITUL(1)
 # define PR_CFI_LOCK		_BITUL(2)
 
+/*
+ * MIPS R5900: run this process on the native FPU instead of the in-kernel
+ * IEEE 754 emulator.  PR_SET_R5900_FPU takes 0 (emulator, the default) or
+ * 1 (hardware FPU); PR_GET_R5900_FPU returns the current setting.
+ */
+#define PR_SET_R5900_FPU		82
+#define PR_GET_R5900_FPU		83
+
 #endif /* _LINUX_PRCTL_H */

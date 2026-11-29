@@ -265,6 +265,7 @@ bad_address:
 static void __show_regs(const struct pt_regs *regs)
 {
 	const int field = 2 * sizeof(unsigned long);
+	const int gpr_field = 2 * sizeof(mips_gpr_t);
 	unsigned int cause = regs->cp0_cause;
 	unsigned int exccode;
 	int i;
@@ -278,11 +279,12 @@ static void __show_regs(const struct pt_regs *regs)
 		if ((i % 4) == 0)
 			printk("$%2d   :", i);
 		if (i == 0)
-			pr_cont(" %0*lx", field, 0UL);
+			pr_cont(" %0*llx", gpr_field, 0ULL);
 		else if (i == 26 || i == 27)
-			pr_cont(" %*s", field, "");
+			pr_cont(" %*s", gpr_field, "");
 		else
-			pr_cont(" %0*lx", field, regs->regs[i]);
+			pr_cont(" %0*llx", gpr_field,
+				(unsigned long long)regs->regs[i]);
 
 		i++;
 		if ((i % 4) == 0)
@@ -293,8 +295,10 @@ static void __show_regs(const struct pt_regs *regs)
 	printk("Acx    : %0*lx\n", field, regs->acx);
 #endif
 	if (MIPS_ISA_REV < 6) {
-		printk("Hi    : %0*lx\n", field, regs->hi);
-		printk("Lo    : %0*lx\n", field, regs->lo);
+		printk("Hi    : %0*llx\n", gpr_field,
+		       (unsigned long long)regs->hi);
+		printk("Lo    : %0*llx\n", gpr_field,
+		       (unsigned long long)regs->lo);
 	}
 
 	/*
@@ -302,8 +306,9 @@ static void __show_regs(const struct pt_regs *regs)
 	 */
 	printk("epc   : %0*lx %pS\n", field, regs->cp0_epc,
 	       (void *) regs->cp0_epc);
-	printk("ra    : %0*lx %pS\n", field, regs->regs[31],
-	       (void *) regs->regs[31]);
+	printk("ra    : %0*llx %pS\n", gpr_field,
+	       (unsigned long long)regs->regs[31],
+	       (void *)(unsigned long)regs->regs[31]);
 
 	printk("Status: %08x	", (uint32_t) regs->cp0_status);
 
@@ -485,7 +490,7 @@ asmlinkage void do_be(struct pt_regs *regs)
 	 */
 	printk(KERN_ALERT "%s bus error, epc == %0*lx, ra == %0*lx\n",
 	       data ? "Data" : "Instruction",
-	       field, regs->cp0_epc, field, regs->regs[31]);
+	       field, regs->cp0_epc, field, (unsigned long)regs->regs[31]);
 	if (notify_die(DIE_OOPS, "bus error", regs, 0, current->thread.trap_nr,
 		       SIGBUS) == NOTIFY_STOP)
 		goto out;
@@ -526,10 +531,18 @@ out:
 
 unsigned int ll_bit;
 struct task_struct *ll_task;
+unsigned long ll_addr;
+
+static inline void clear_software_ll(void)
+{
+	ll_bit = 0;
+	ll_task = NULL;
+	ll_addr = 0;
+}
 
 static inline int simulate_ll(struct pt_regs *regs, unsigned int opcode)
 {
-	unsigned long value, __user *vaddr;
+	unsigned long value, addr, __user *vaddr;
 	long offset;
 
 	/*
@@ -542,24 +555,29 @@ static inline int simulate_ll(struct pt_regs *regs, unsigned int opcode)
 	offset <<= 16;
 	offset >>= 16;
 
-	vaddr = (unsigned long __user *)
-		((unsigned long)(regs->regs[(opcode & BASE) >> 21]) + offset);
+	addr = (unsigned long)regs->regs[(opcode & BASE) >> 21] + offset;
+	vaddr = (unsigned long __user *)addr;
 
-	if ((unsigned long)vaddr & 3)
+	if (addr & 3)
 		return SIGBUS;
 	if (get_user(value, vaddr))
 		return SIGSEGV;
 
+	pagefault_disable();
 	preempt_disable();
 
-	if (ll_task == NULL || ll_task == current) {
-		ll_bit = 1;
-	} else {
-		ll_bit = 0;
+	if (__get_user(value, vaddr)) {
+		preempt_enable();
+		pagefault_enable();
+		return SIGSEGV;
 	}
+
+	ll_bit = 1;
 	ll_task = current;
+	ll_addr = addr;
 
 	preempt_enable();
+	pagefault_enable();
 
 	regs->regs[(opcode & RT) >> 16] = value;
 
@@ -569,8 +587,10 @@ static inline int simulate_ll(struct pt_regs *regs, unsigned int opcode)
 static inline int simulate_sc(struct pt_regs *regs, unsigned int opcode)
 {
 	unsigned long __user *vaddr;
-	unsigned long reg;
+	unsigned long addr, reg;
+	struct page *page;
 	long offset;
+	int ret;
 
 	/*
 	 * analyse the sc instruction that just caused a ri exception
@@ -582,29 +602,43 @@ static inline int simulate_sc(struct pt_regs *regs, unsigned int opcode)
 	offset <<= 16;
 	offset >>= 16;
 
-	vaddr = (unsigned long __user *)
-		((unsigned long)(regs->regs[(opcode & BASE) >> 21]) + offset);
+	addr = (unsigned long)regs->regs[(opcode & BASE) >> 21] + offset;
+	vaddr = (unsigned long __user *)addr;
 	reg = (opcode & RT) >> 16;
 
-	if ((unsigned long)vaddr & 3)
+	if (addr & 3)
 		return SIGBUS;
 
+	/*
+	 * Fault the page in and break COW before entering the
+	 * non-preemptible section.  The final write below must not sleep.
+	 */
+	ret = get_user_pages_fast(addr, 1, FOLL_WRITE, &page);
+	if (ret != 1)
+		return SIGSEGV;
+	put_page(page);
+
+	pagefault_disable();
 	preempt_disable();
 
-	if (ll_bit == 0 || ll_task != current) {
+	if (!ll_bit || ll_task != current || ll_addr != addr) {
+		clear_software_ll();
 		regs->regs[reg] = 0;
 		preempt_enable();
+		pagefault_enable();
 		return 0;
 	}
 
+	/* A store conditionally consumes the reservation. */
+	clear_software_ll();
+
+	ret = __put_user(regs->regs[reg], vaddr);
+	regs->regs[reg] = ret ? 0 : 1;
+
 	preempt_enable();
+	pagefault_enable();
 
-	if (put_user(regs->regs[reg], vaddr))
-		return SIGSEGV;
-
-	regs->regs[reg] = 1;
-
-	return 0;
+	return ret ? SIGSEGV : 0;
 }
 
 /*
@@ -822,7 +856,7 @@ int process_fpemu_return(int sig, void __user *fault_addr, unsigned long fcr31)
 }
 
 static int simulate_fp(struct pt_regs *regs, unsigned int opcode,
-		       unsigned long old_epc, unsigned long old_ra)
+		       unsigned long old_epc, mips_gpr_t old_ra)
 {
 	union mips_instruction inst = { .word = opcode };
 	void __user *fault_addr;
@@ -849,6 +883,9 @@ static int simulate_fp(struct pt_regs *regs, unsigned int opcode,
 	 */
 	regs->cp0_epc = old_epc;
 	regs->regs[31] = old_ra;
+
+	/* Make sure the emulator works on an up to date context. */
+	lose_fpu(1);
 
 	/* Run the emulator */
 	sig = fpu_emulator_cop1Handler(regs, &current->thread.fpu, 1,
@@ -901,6 +938,7 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		 * register operands before invoking the emulator, which seems
 		 * a bit extreme for what should be an infrequent event.
 		 */
+		lose_fpu(1);
 
 		/* Run the emulator */
 		sig = fpu_emulator_cop1Handler(regs, &current->thread.fpu, 1,
@@ -959,7 +997,7 @@ static void mt_ase_fp_affinity(void)
 #else /* !CONFIG_MIPS_FP_SUPPORT */
 
 static int simulate_fp(struct pt_regs *regs, unsigned int opcode,
-		       unsigned long old_epc, unsigned long old_ra)
+		       unsigned long old_epc, mips_gpr_t old_ra)
 {
 	return -1;
 }
@@ -1154,7 +1192,7 @@ asmlinkage void do_ri(struct pt_regs *regs)
 {
 	unsigned int __user *epc = (unsigned int __user *)exception_epc(regs);
 	unsigned long old_epc = regs->cp0_epc;
-	unsigned long old31 = regs->regs[31];
+	mips_gpr_t old31 = regs->regs[31];
 	enum ctx_state prev_state;
 	unsigned int opcode = 0;
 	int status = -1;
@@ -1209,6 +1247,11 @@ no_r2_instr:
 
 		if (status < 0)
 			status = simulate_sync(regs, opcode);
+
+#ifdef CONFIG_CPU_R5900
+		if (status < 0)
+			status = r5900_emulate_ri(regs, opcode);
+#endif
 
 		if (status < 0)
 			status = simulate_fp(regs, opcode, old_epc, old31);
@@ -1405,7 +1448,8 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 {
 	enum ctx_state prev_state;
 	unsigned int __user *epc;
-	unsigned long old_epc, old31;
+	unsigned long old_epc;
+	mips_gpr_t old31;
 	unsigned int opcode;
 	unsigned int cpid;
 	int status;
@@ -1472,7 +1516,12 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 
 		err = enable_restore_fp_context(0);
 
-		if (raw_cpu_has_fpu && !err)
+		/*
+		 * A process which opted into the native R5900 FPU owns the
+		 * hardware there, even though cpu_has_fpu is clear for the
+		 * default emulator configuration.  Just retry the instruction.
+		 */
+		if (!err && (raw_cpu_has_fpu || r5900_fpu_native()))
 			break;
 
 		sig = fpu_emulator_cop1Handler(regs, &current->thread.fpu, 0,
@@ -1946,7 +1995,8 @@ asmlinkage void do_gsexc(struct pt_regs *regs, u32 diag1)
 void ejtag_exception_handler(struct pt_regs *regs)
 {
 	const int field = 2 * sizeof(unsigned long);
-	unsigned long depc, old_epc, old_ra;
+	unsigned long depc, old_epc;
+	mips_gpr_t old_ra;
 	unsigned int debug;
 
 	printk(KERN_DEBUG "SDBBP EJTAG debug exception - not handled yet, just ignored!\n");

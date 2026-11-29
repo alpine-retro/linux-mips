@@ -82,9 +82,14 @@ int ptrace_getregs(struct task_struct *child, struct user_pt_regs __user *data)
 	regs = task_pt_regs(child);
 
 	for (i = 0; i < 32; i++)
-		__put_user((long)regs->regs[i], (__s64 __user *)&data->regs[i]);
-	__put_user((long)regs->lo, (__s64 __user *)&data->lo);
-	__put_user((long)regs->hi, (__s64 __user *)&data->hi);
+		__put_user((s64)regs->regs[i], (__s64 __user *)&data->regs[i]);
+#ifdef CONFIG_CPU_R5900
+	__put_user((s64)regs->lo, (__s64 __user *)&data->lo);
+	__put_user((s64)regs->hi, (__s64 __user *)&data->hi);
+#else
+	__put_user((s64)(long)regs->lo, (__s64 __user *)&data->lo);
+	__put_user((s64)(long)regs->hi, (__s64 __user *)&data->hi);
+#endif
 	__put_user((long)regs->cp0_epc, (__s64 __user *)&data->cp0_epc);
 	__put_user((long)regs->cp0_badvaddr, (__s64 __user *)&data->cp0_badvaddr);
 	__put_user((long)regs->cp0_status, (__s64 __user *)&data->cp0_status);
@@ -843,7 +848,65 @@ enum mips_regset {
 #ifdef CONFIG_CPU_HAS_MSA
 	REGSET_MSA,
 #endif
+#ifdef CONFIG_CPU_R5900
+	REGSET_R5900,
+#endif
 };
+
+#ifdef CONFIG_CPU_R5900
+/*
+ * Bits 127..64 of the 128-bit GPRs.  NT_PRSTATUS only carries the low 64
+ * bits, so expose the upper halves as a separate regset; this also makes
+ * them part of core dumps.
+ */
+static int r5900_hi_get(struct task_struct *target,
+			const struct user_regset *regset,
+			struct membuf to)
+{
+	struct pt_regs *regs = task_pt_regs(target);
+	u64 hi[32];
+	int i;
+
+	BUG_ON(to.left % sizeof(u64));
+
+	for (i = 0; i < 32; i++) {
+		/*
+		 * $0 is hardwired, $26/$27 are not user register state and
+		 * $29 is a plain 64-bit pointer.  Never expose the stale
+		 * stack contents that may sit in those frame slots.
+		 */
+		if (i == 0 || i == 26 || i == 27 || i == 29)
+			hi[i] = 0;
+		else
+			hi[i] = regs->regs_hi[i];
+	}
+
+	return membuf_write(&to, hi, sizeof(hi));
+}
+
+static int r5900_hi_set(struct task_struct *target,
+			const struct user_regset *regset,
+			unsigned int pos, unsigned int count,
+			const void *kbuf, const void __user *ubuf)
+{
+	struct pt_regs *regs = task_pt_regs(target);
+	u64 hi[32];
+	int err;
+
+	memcpy(hi, regs->regs_hi, sizeof(hi));
+	err = user_regset_copyin(&pos, &count, &kbuf, &ubuf, hi, 0, sizeof(hi));
+	if (err)
+		return err;
+
+	hi[0] = 0;
+	hi[26] = 0;
+	hi[27] = 0;
+	hi[29] = 0;
+
+	memcpy(regs->regs_hi, hi, sizeof(hi));
+	return 0;
+}
+#endif /* CONFIG_CPU_R5900 */
 
 struct pt_regs_offset {
 	const char *name;
@@ -956,6 +1019,16 @@ static const struct user_regset mips_regsets[] = {
 		.set		= dsp32_set,
 		.active		= dsp_active,
 	},
+#ifdef CONFIG_CPU_R5900
+	[REGSET_R5900] = {
+		USER_REGSET_NOTE_TYPE(MIPS_R5900),
+		.n		= 32,
+		.size		= sizeof(u64),
+		.align		= sizeof(u64),
+		.regset_get	= r5900_hi_get,
+		.set		= r5900_hi_set,
+	},
+#endif
 #ifdef CONFIG_MIPS_FP_SUPPORT
 	[REGSET_FPR] = {
 		USER_REGSET_NOTE_TYPE(PRFPREG),

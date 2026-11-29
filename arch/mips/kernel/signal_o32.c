@@ -78,7 +78,7 @@ static int setup_sigcontext32(struct pt_regs *regs,
 	 * Save FPU state to signal context.  Signal handler
 	 * will "inherit" current FPU state.
 	 */
-	err |= protected_save_fp_context(sc);
+	err |= protected_save_fp_context(regs, sc);
 
 	return err;
 }
@@ -109,7 +109,7 @@ static int restore_sigcontext32(struct pt_regs *regs,
 	for (i = 1; i < 32; i++)
 		err |= __get_user(regs->regs[i], &sc->sc_regs[i]);
 
-	return err ?: protected_restore_fp_context(sc);
+	return err ?: protected_restore_fp_context(regs, sc);
 }
 
 static int setup_frame_32(void *sig_return, struct ksignal *ksig,

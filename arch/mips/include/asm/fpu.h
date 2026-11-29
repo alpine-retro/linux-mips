@@ -45,6 +45,49 @@ enum fpu_mode {
 extern void _save_fp(struct task_struct *);
 extern void _restore_fp(struct task_struct *);
 
+#ifdef CONFIG_CPU_R5900
+/*
+ * Native R5900 FPU mode.
+ *
+ * Even though the R5900 always has an FPU, userland runs on the IEEE 754
+ * software emulator by default.  A process can opt into using the hardware
+ * FPU with prctl(PR_SET_R5900_FPU, 1).  The setting is inherited across fork
+ * and cleared on exec.
+ */
+static inline bool r5900_fpu_native(void)
+{
+	return test_thread_flag(TIF_R5900_FPU);
+}
+
+/*
+ * The R5900 FPU accumulator can neither be read nor written by any
+ * instruction, so it cannot be context switched.  Clear it whenever the FPU
+ * is (re)acquired so that values cannot leak between tasks.  This runs with
+ * CU1 enabled; $f0 is clobbered and reloaded by _restore_fp() immediately
+ * afterwards.  No clobbers are declared because the kernel is built with
+ * -msoft-float and never keeps live values in FP registers.
+ */
+static inline void r5900_fpu_clear_acc(void)
+{
+	__asm__ __volatile__(
+		".set	push		\n\t"
+		".set	arch=r5900	\n\t"
+		".set	hardfloat	\n\t"
+		"mtc1	$0, $f0		\n\t"
+		"mula.s	$f0, $f0	\n\t"
+		".set	pop		\n\t");
+}
+#else
+static inline bool r5900_fpu_native(void)
+{
+	return false;
+}
+
+static inline void r5900_fpu_clear_acc(void)
+{
+}
+#endif
+
 #define __disable_fpu()							\
 do {									\
 	clear_c0_status(ST0_CU1);					\
@@ -112,7 +155,14 @@ static inline int __is_fpu_owner(void)
 
 static inline int is_fpu_owner(void)
 {
-	return cpu_has_fpu && __is_fpu_owner();
+	/*
+	 * On the R5900 the hardware FPU may be owned by a task even though
+	 * cpu_has_fpu is clear, so TIF_USEDFPU alone is authoritative.  This
+	 * also keeps lose_fpu() working if a process switches native mode
+	 * off while one of its threads still has CU1 enabled.
+	 */
+	return (cpu_has_fpu || IS_ENABLED(CONFIG_CPU_R5900)) &&
+	       __is_fpu_owner();
 }
 
 static inline int __own_fpu(void)
@@ -120,10 +170,18 @@ static inline int __own_fpu(void)
 	enum fpu_mode mode;
 	int ret;
 
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * The R5900 FPU has 32 32-bit registers and its Status.FR bit is
+	 * hardwired to zero, so it always operates in FPU_32BIT mode.
+	 */
+	mode = FPU_32BIT;
+#else
 	if (test_thread_flag(TIF_HYBRID_FPREGS))
 		mode = FPU_HYBRID;
 	else
 		mode = !test_thread_flag(TIF_32BIT_FPREGS);
+#endif
 
 	ret = __enable_fpu(mode);
 	if (ret)
@@ -158,10 +216,17 @@ static inline int own_fpu_inatomic(int restore)
 {
 	int ret = 0;
 
-	if (cpu_has_fpu && !__is_fpu_owner()) {
+	if ((cpu_has_fpu || r5900_fpu_native()) && !__is_fpu_owner()) {
 		ret = __own_fpu();
-		if (restore && !ret)
+		if (restore && !ret) {
+			/*
+			 * The R5900 accumulator is not context switched; drop
+			 * whatever the previous FPU owner left behind.
+			 */
+			if (r5900_fpu_native())
+				r5900_fpu_clear_acc();
 			_restore_fp(current);
+		}
 	}
 	return ret;
 }

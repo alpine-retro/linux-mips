@@ -18,5 +18,6 @@
 #define HWCAP_LOONGSON_EXT  (1 << 12)
 #define HWCAP_LOONGSON_EXT2 (1 << 13)
 #define HWCAP_LOONGSON_CPUCFG (1 << 14)
+#define HWCAP_MIPS_R5900_FPU	(1 << 15)	/* Native R5900 FPU available */
 
 #endif /* _UAPI_ASM_HWCAP_H */

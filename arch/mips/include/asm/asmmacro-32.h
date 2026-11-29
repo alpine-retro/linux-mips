@@ -13,6 +13,140 @@
 #include <asm/fpregdef.h>
 #include <asm/mipsregs.h>
 
+#ifdef CONFIG_CPU_HAS_64BIT_USER_GPRS
+	.macro gprs_st reg offset
+	.set push
+	.set mips3
+	sd	\reg, \offset
+	.set pop
+	.endm
+
+	.macro gprs_ld reg offset
+	.set push
+	.set mips3
+	ld	\reg, \offset
+	.set pop
+	.endm
+
+#define GPRS_S	gprs_st
+#define GPRS_L	gprs_ld
+#else
+#define GPRS_S	LONG_S
+#define GPRS_L	LONG_L
+#endif
+
+#ifdef CONFIG_CPU_R5900
+/*
+ * Save/restore bits 127..64 of a GPR to/from the task's thread_struct.
+ * \tmp must be a scratch register.
+ */
+	.macro	gprs_st_hi reg offset tmp
+	.set push
+	.set arch=r5900
+	.set noat
+	pcpyud	\tmp, \reg, \reg
+	sd	\tmp, \offset
+	.set pop
+	.endm
+
+	.macro	gprs_ld_hi reg offset tmp
+	.set push
+	.set arch=r5900
+	.set noat
+	ld	\tmp, \offset
+	pcpyld	\reg, \tmp, \reg
+	.set pop
+	.endm
+#endif
+
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * The R5900 FPU has 32 single-precision registers and does not
+	 * implement the 64-bit COP1 loads/stores (LDC1/SDC1, also spelled
+	 * L.D/S.D), so each even/odd register pair has to be moved with two
+	 * 32-bit accesses.  The pair-packed layout matches the one used by
+	 * the FPU emulator and by the o32 signal context.
+	 */
+	.macro	fpu_save_single thread tmp=t0
+	.set push
+	.set hardfloat
+	cfc1	\tmp,  fcr31
+	swc1	$f0,  THREAD_FPR0+0(\thread)
+	swc1	$f1,  THREAD_FPR0+4(\thread)
+	swc1	$f2,  THREAD_FPR2+0(\thread)
+	swc1	$f3,  THREAD_FPR2+4(\thread)
+	swc1	$f4,  THREAD_FPR4+0(\thread)
+	swc1	$f5,  THREAD_FPR4+4(\thread)
+	swc1	$f6,  THREAD_FPR6+0(\thread)
+	swc1	$f7,  THREAD_FPR6+4(\thread)
+	swc1	$f8,  THREAD_FPR8+0(\thread)
+	swc1	$f9,  THREAD_FPR8+4(\thread)
+	swc1	$f10, THREAD_FPR10+0(\thread)
+	swc1	$f11, THREAD_FPR10+4(\thread)
+	swc1	$f12, THREAD_FPR12+0(\thread)
+	swc1	$f13, THREAD_FPR12+4(\thread)
+	swc1	$f14, THREAD_FPR14+0(\thread)
+	swc1	$f15, THREAD_FPR14+4(\thread)
+	swc1	$f16, THREAD_FPR16+0(\thread)
+	swc1	$f17, THREAD_FPR16+4(\thread)
+	swc1	$f18, THREAD_FPR18+0(\thread)
+	swc1	$f19, THREAD_FPR18+4(\thread)
+	swc1	$f20, THREAD_FPR20+0(\thread)
+	swc1	$f21, THREAD_FPR20+4(\thread)
+	swc1	$f22, THREAD_FPR22+0(\thread)
+	swc1	$f23, THREAD_FPR22+4(\thread)
+	swc1	$f24, THREAD_FPR24+0(\thread)
+	swc1	$f25, THREAD_FPR24+4(\thread)
+	swc1	$f26, THREAD_FPR26+0(\thread)
+	swc1	$f27, THREAD_FPR26+4(\thread)
+	swc1	$f28, THREAD_FPR28+0(\thread)
+	swc1	$f29, THREAD_FPR28+4(\thread)
+	swc1	$f30, THREAD_FPR30+0(\thread)
+	swc1	$f31, THREAD_FPR30+4(\thread)
+	sw	\tmp, THREAD_FCR31(\thread)
+	.set pop
+	.endm
+
+	.macro	fpu_restore_single thread tmp=t0
+	.set push
+	.set hardfloat
+	lw	\tmp, THREAD_FCR31(\thread)
+	lwc1	$f0,  THREAD_FPR0+0(\thread)
+	lwc1	$f1,  THREAD_FPR0+4(\thread)
+	lwc1	$f2,  THREAD_FPR2+0(\thread)
+	lwc1	$f3,  THREAD_FPR2+4(\thread)
+	lwc1	$f4,  THREAD_FPR4+0(\thread)
+	lwc1	$f5,  THREAD_FPR4+4(\thread)
+	lwc1	$f6,  THREAD_FPR6+0(\thread)
+	lwc1	$f7,  THREAD_FPR6+4(\thread)
+	lwc1	$f8,  THREAD_FPR8+0(\thread)
+	lwc1	$f9,  THREAD_FPR8+4(\thread)
+	lwc1	$f10, THREAD_FPR10+0(\thread)
+	lwc1	$f11, THREAD_FPR10+4(\thread)
+	lwc1	$f12, THREAD_FPR12+0(\thread)
+	lwc1	$f13, THREAD_FPR12+4(\thread)
+	lwc1	$f14, THREAD_FPR14+0(\thread)
+	lwc1	$f15, THREAD_FPR14+4(\thread)
+	lwc1	$f16, THREAD_FPR16+0(\thread)
+	lwc1	$f17, THREAD_FPR16+4(\thread)
+	lwc1	$f18, THREAD_FPR18+0(\thread)
+	lwc1	$f19, THREAD_FPR18+4(\thread)
+	lwc1	$f20, THREAD_FPR20+0(\thread)
+	lwc1	$f21, THREAD_FPR20+4(\thread)
+	lwc1	$f22, THREAD_FPR22+0(\thread)
+	lwc1	$f23, THREAD_FPR22+4(\thread)
+	lwc1	$f24, THREAD_FPR24+0(\thread)
+	lwc1	$f25, THREAD_FPR24+4(\thread)
+	lwc1	$f26, THREAD_FPR26+0(\thread)
+	lwc1	$f27, THREAD_FPR26+4(\thread)
+	lwc1	$f28, THREAD_FPR28+0(\thread)
+	lwc1	$f29, THREAD_FPR28+4(\thread)
+	lwc1	$f30, THREAD_FPR30+0(\thread)
+	lwc1	$f31, THREAD_FPR30+4(\thread)
+	ctc1	\tmp, fcr31
+	.set pop
+	.endm
+#else
 	.macro	fpu_save_single thread tmp=t0
 	.set push
 	.set hardfloat
@@ -60,32 +194,66 @@
 	ctc1	\tmp, fcr31
 	.set pop
 	.endm
+#endif
 
 	.macro	cpu_save_nonscratch thread
-	LONG_S	s0, THREAD_REG16(\thread)
-	LONG_S	s1, THREAD_REG17(\thread)
-	LONG_S	s2, THREAD_REG18(\thread)
-	LONG_S	s3, THREAD_REG19(\thread)
-	LONG_S	s4, THREAD_REG20(\thread)
-	LONG_S	s5, THREAD_REG21(\thread)
-	LONG_S	s6, THREAD_REG22(\thread)
-	LONG_S	s7, THREAD_REG23(\thread)
-	LONG_S	sp, THREAD_REG29(\thread)
-	LONG_S	fp, THREAD_REG30(\thread)
+	GPRS_S	s0, THREAD_REG16(\thread)
+	GPRS_S	s1, THREAD_REG17(\thread)
+	GPRS_S	s2, THREAD_REG18(\thread)
+	GPRS_S	s3, THREAD_REG19(\thread)
+	GPRS_S	s4, THREAD_REG20(\thread)
+	GPRS_S	s5, THREAD_REG21(\thread)
+	GPRS_S	s6, THREAD_REG22(\thread)
+	GPRS_S	s7, THREAD_REG23(\thread)
+	GPRS_S	sp, THREAD_REG29(\thread)
+	GPRS_S	fp, THREAD_REG30(\thread)
+#ifdef CONFIG_CPU_R5900
+	gprs_st_hi s0, THREAD_REG16_HI(\thread), t0
+	gprs_st_hi s1, THREAD_REG17_HI(\thread), t0
+	gprs_st_hi s2, THREAD_REG18_HI(\thread), t0
+	gprs_st_hi s3, THREAD_REG19_HI(\thread), t0
+	gprs_st_hi s4, THREAD_REG20_HI(\thread), t0
+	gprs_st_hi s5, THREAD_REG21_HI(\thread), t0
+	gprs_st_hi s6, THREAD_REG22_HI(\thread), t0
+	gprs_st_hi s7, THREAD_REG23_HI(\thread), t0
+	gprs_st_hi fp, THREAD_REG30_HI(\thread), t0
+#endif
 	.endm
 
 	.macro	cpu_restore_nonscratch thread
-	LONG_L	s0, THREAD_REG16(\thread)
-	LONG_L	s1, THREAD_REG17(\thread)
-	LONG_L	s2, THREAD_REG18(\thread)
-	LONG_L	s3, THREAD_REG19(\thread)
-	LONG_L	s4, THREAD_REG20(\thread)
-	LONG_L	s5, THREAD_REG21(\thread)
-	LONG_L	s6, THREAD_REG22(\thread)
-	LONG_L	s7, THREAD_REG23(\thread)
-	LONG_L	sp, THREAD_REG29(\thread)
-	LONG_L	fp, THREAD_REG30(\thread)
-	LONG_L	ra, THREAD_REG31(\thread)
+	GPRS_L	s0, THREAD_REG16(\thread)
+	GPRS_L	s1, THREAD_REG17(\thread)
+	GPRS_L	s2, THREAD_REG18(\thread)
+	GPRS_L	s3, THREAD_REG19(\thread)
+	GPRS_L	s4, THREAD_REG20(\thread)
+	GPRS_L	s5, THREAD_REG21(\thread)
+	GPRS_L	s6, THREAD_REG22(\thread)
+	GPRS_L	s7, THREAD_REG23(\thread)
+	GPRS_L	sp, THREAD_REG29(\thread)
+	GPRS_L	fp, THREAD_REG30(\thread)
+	GPRS_L	ra, THREAD_REG31(\thread)
+#ifdef CONFIG_CPU_R5900
+	gprs_ld_hi s0, THREAD_REG16_HI(\thread), t0
+	gprs_ld_hi s1, THREAD_REG17_HI(\thread), t0
+	gprs_ld_hi s2, THREAD_REG18_HI(\thread), t0
+	gprs_ld_hi s3, THREAD_REG19_HI(\thread), t0
+	gprs_ld_hi s4, THREAD_REG20_HI(\thread), t0
+	gprs_ld_hi s5, THREAD_REG21_HI(\thread), t0
+	gprs_ld_hi s6, THREAD_REG22_HI(\thread), t0
+	gprs_ld_hi s7, THREAD_REG23_HI(\thread), t0
+	gprs_ld_hi fp, THREAD_REG30_HI(\thread), t0
+	/*
+	 * The upper halves of the kernel stack pointer and return address
+	 * are not user register state; make them deterministic instead of
+	 * inheriting whatever the previous task left there.
+	 */
+	.set	push
+	.set	arch=r5900
+	.set	noat
+	pcpyld	sp, $0, sp
+	pcpyld	ra, $0, ra
+	.set	pop
+#endif
 	.endm
 
 #endif /* _ASM_ASMMACRO_32_H */

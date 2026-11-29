@@ -109,10 +109,62 @@ static u32 unaligned_action;
 #endif
 extern void show_registers(struct pt_regs *regs);
 
+#ifdef CONFIG_CPU_R5900
+/*
+ * 64-bit unaligned user accesses.  The generic LoadDW/StoreDW helpers use
+ * 64-bit inline assembly operands, which the o32 kernel compiler would place
+ * in a register pair; assemble the value byte by byte instead.
+ */
+static int r5900_load_u64_user(const void __user *addr, u64 *val)
+{
+	union {
+		u64 v;
+		u8 b[8];
+	} u;
+	int i;
+
+	u.v = 0;
+	pagefault_disable();
+	for (i = 0; i < 8; i++) {
+		if (__get_user(u.b[i], (const u8 __user *)addr + i)) {
+			pagefault_enable();
+			return -EFAULT;
+		}
+	}
+	pagefault_enable();
+
+	*val = u.v;
+
+	return 0;
+}
+
+static int r5900_store_u64_user(void __user *addr, u64 val)
+{
+	union {
+		u64 v;
+		u8 b[8];
+	} u;
+	int i;
+
+	u.v = val;
+	pagefault_disable();
+	for (i = 0; i < 8; i++) {
+		if (__put_user(u.b[i], (u8 __user *)addr + i)) {
+			pagefault_enable();
+			return -EFAULT;
+		}
+	}
+	pagefault_enable();
+
+	return 0;
+}
+#endif
+
 static void emulate_load_store_insn(struct pt_regs *regs,
 	void __user *addr, unsigned int *pc)
 {
-	unsigned long origpc, orig31, value;
+	unsigned long origpc, value;
+	mips_gpr_t orig31;
 	union mips_instruction insn;
 	unsigned int res;
 	bool user = user_mode(regs);
@@ -336,7 +388,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (res)
 			goto fault;
 		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
+		gpr_write32(regs, insn.i_format.rt, value);
 		break;
 
 	case lw_op:
@@ -351,7 +403,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (res)
 			goto fault;
 		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
+		gpr_write32(regs, insn.i_format.rt, value);
 		break;
 
 	case lhu_op:
@@ -366,18 +418,11 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (res)
 			goto fault;
 		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
+		gpr_write32u(regs, insn.i_format.rt, value);
 		break;
 
 	case lwu_op:
-#ifdef CONFIG_64BIT
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
+#if defined(CONFIG_64BIT) || defined(CONFIG_CPU_R5900)
 		if (user && !access_ok(addr, 4))
 			goto sigbus;
 
@@ -385,22 +430,29 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (res)
 			goto fault;
 		compute_return_epc(regs);
-		regs->regs[insn.i_format.rt] = value;
+		gpr_write32u(regs, insn.i_format.rt, value);
 		break;
-#endif /* CONFIG_64BIT */
+#endif
 
 		/* Cannot handle 64-bit instructions in 32-bit kernel */
 		goto sigill;
 
 	case ld_op:
-#ifdef CONFIG_64BIT
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
+#ifdef CONFIG_CPU_R5900
+		if (!user)
+			goto sigill;
+		if (!access_ok(addr, 8))
+			goto sigbus;
+		{
+			u64 value64;
+
+			if (r5900_load_u64_user(addr, &value64))
+				goto fault;
+			compute_return_epc(regs);
+			gpr_write64(regs, insn.i_format.rt, value64);
+		}
+		break;
+#elif defined(CONFIG_64BIT)
 		if (user && !access_ok(addr, 8))
 			goto sigbus;
 
@@ -410,7 +462,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		compute_return_epc(regs);
 		regs->regs[insn.i_format.rt] = value;
 		break;
-#endif /* CONFIG_64BIT */
+#endif
 
 		/* Cannot handle 64-bit instructions in 32-bit kernel */
 		goto sigill;
@@ -448,14 +500,16 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		break;
 
 	case sd_op:
-#ifdef CONFIG_64BIT
-		/*
-		 * A 32-bit kernel might be running on a 64-bit processor.  But
-		 * if we're on a 32-bit processor and an i-cache incoherency
-		 * or race makes us see a 64-bit instruction here the sdl/sdr
-		 * would blow up, so for now we don't handle unaligned 64-bit
-		 * instructions on 32-bit kernels.
-		 */
+#ifdef CONFIG_CPU_R5900
+		if (!user)
+			goto sigill;
+		if (!access_ok(addr, 8))
+			goto sigbus;
+		compute_return_epc(regs);
+		if (r5900_store_u64_user(addr, regs->regs[insn.i_format.rt]))
+			goto fault;
+		break;
+#elif defined(CONFIG_64BIT)
 		if (user && !access_ok(addr, 8))
 			goto sigbus;
 
@@ -465,7 +519,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (res)
 			goto fault;
 		break;
-#endif /* CONFIG_64BIT */
+#endif
 
 		/* Cannot handle 64-bit instructions in 32-bit kernel */
 		goto sigill;

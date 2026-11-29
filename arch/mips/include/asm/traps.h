@@ -67,4 +67,8 @@ asmlinkage void __noreturn nmi_exception_handler(struct pt_regs *regs);
 
 int simulate_rdhwr(struct pt_regs *regs, int rd, int rt);
 
+#ifdef CONFIG_CPU_R5900
+int r5900_emulate_ri(struct pt_regs *regs, unsigned int opcode);
+#endif
+
 #endif /* _ASM_TRAPS_H */

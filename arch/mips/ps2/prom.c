@@ -320,7 +320,7 @@ static inline void wrl(u32 value, unsigned long addr)
 
 static void gif_write_FIXME(const union gif_data *packages, size_t count)
 {
-#if 1
+#if 0
 	const size_t size = sizeof(*packages) * count;
 	size_t i;
 

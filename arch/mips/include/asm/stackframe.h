@@ -19,6 +19,46 @@
 #include <asm/asm-offsets.h>
 #include <asm/thread_info.h>
 
+/*
+ * The assembler is configured for the 32-bit o32 ABI, so 64-bit GPR
+ * accesses have to be enabled explicitly.  Without this SD/LD are silently
+ * expanded into 32-bit register pair accesses.
+ */
+	.macro gpr_st reg offset
+	.set push
+	.set mips3
+	sd	\reg, \offset
+	.set pop
+	.endm
+
+	.macro gpr_ld reg offset
+	.set push
+	.set mips3
+	ld	\reg, \offset
+	.set pop
+	.endm
+
+/* GPR save/restore width.  A 32-bit kernel may still run on a CPU with
+ * 64-bit general purpose registers (R5900), in which case the upper halves
+ * are part of the user register state.
+ */
+#ifdef CONFIG_CPU_HAS_64BIT_USER_GPRS
+#define GPR_S	gpr_st
+#define GPR_L	gpr_ld
+#else
+#define GPR_S	LONG_S
+#define GPR_L	LONG_L
+#endif
+
+/* The R5900 HI/LO registers are 64-bit even without DMULT/DDIV. */
+#ifdef CONFIG_CPU_R5900
+#define HILO_S	gpr_st
+#define HILO_L	gpr_ld
+#else
+#define HILO_S	LONG_S
+#define HILO_L	LONG_L
+#endif
+
 /* Make the addition of cfi info a little easier. */
 	.macro cfi_rel_offset reg offset=0 docfi=0
 	.if \docfi
@@ -26,8 +66,21 @@
 	.endif
 	.endm
 
-	.macro cfi_st reg offset=0 docfi=0
-	LONG_S	\reg, \offset(sp)
+	.macro cfi_st reg offset=0 docfi=0 tmp=k0
+	GPR_S	\reg, \offset(sp)
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * Save bits 127..64 of the 128-bit GPR.  \tmp must be a scratch
+	 * register which is already dead; the saved register itself is
+	 * left unmodified.
+	 */
+	.set	push
+	.set	arch=r5900
+	.set	noat
+	pcpyud	\tmp, \reg, \reg
+	sd	\tmp, (PT_RHI0 - PT_R0 + \offset)(sp)
+	.set	pop
+#endif
 	cfi_rel_offset \reg, \offset, \docfi
 	.endm
 
@@ -38,9 +91,44 @@
 	.endm
 
 	.macro cfi_ld reg offset=0 docfi=0
-	LONG_L	\reg, \offset(sp)
+	GPR_L	\reg, \offset(sp)
 	cfi_restore \reg \offset \docfi
 	.endm
+
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * Restore a 128-bit GPR.  k0 is used as a temporary; it is not part
+	 * of the user register state and must not be restored by the caller.
+	 */
+	.macro cfi_ld128 reg offset=0 docfi=0
+	GPR_L	\reg, \offset(sp)
+	.set	push
+	.set	arch=r5900
+	.set	noat
+	ld	k0, (PT_RHI0 - PT_R0 + \offset)(sp)
+	pcpyld	\reg, k0, \reg
+	.set	pop
+	cfi_restore \reg \offset \docfi
+	.endm
+#else
+	.macro cfi_ld128 reg offset=0 docfi=0
+	cfi_ld	\reg, \offset, \docfi
+	.endm
+#endif
+
+#ifdef CONFIG_CPU_R5900
+/*
+ * Invalidate bits 127..64 of a GPR that SAVE_SOME does not save.  Without
+ * this restore_all would load stale kernel stack contents into the upper
+ * halves of the register when returning from a syscall.
+ */
+	.macro	SAVE_ZERO_HI reg
+	GPR_S	$0, (PT_RHI0 - PT_R0 + \reg)(sp)
+	.endm
+#else
+	.macro	SAVE_ZERO_HI reg
+	.endm
+#endif
 
 #if defined(CONFIG_CPU_R3000)
 #define STATMASK 0x3f
@@ -51,16 +139,16 @@
 		.macro	SAVE_AT docfi=0
 		.set	push
 		.set	noat
-		cfi_st	$1, PT_R1, \docfi
+		cfi_st	$1, PT_R1, \docfi, v1
 		.set	pop
 		.endm
 
 		.macro	SAVE_TEMP docfi=0
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 		mflhxu	v1
-		LONG_S	v1, PT_LO(sp)
+		HILO_S	v1, PT_LO(sp)
 		mflhxu	v1
-		LONG_S	v1, PT_HI(sp)
+		HILO_S	v1, PT_HI(sp)
 		mflhxu	v1
 		LONG_S	v1, PT_ACX(sp)
 #elif !defined(CONFIG_CPU_MIPSR6)
@@ -74,7 +162,7 @@
 		cfi_st	$11, PT_R11, \docfi
 		cfi_st	$12, PT_R12, \docfi
 #if !defined(CONFIG_CPU_HAS_SMARTMIPS) && !defined(CONFIG_CPU_MIPSR6)
-		LONG_S	v1, PT_HI(sp)
+		HILO_S	v1, PT_HI(sp)
 		mflo	v1
 #endif
 		cfi_st	$13, PT_R13, \docfi
@@ -82,7 +170,7 @@
 		cfi_st	$15, PT_R15, \docfi
 		cfi_st	$24, PT_R24, \docfi
 #if !defined(CONFIG_CPU_HAS_SMARTMIPS) && !defined(CONFIG_CPU_MIPSR6)
-		LONG_S	v1, PT_LO(sp)
+		HILO_S	v1, PT_LO(sp)
 #endif
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
 		/*
@@ -94,11 +182,11 @@
 #endif
 #ifdef CONFIG_CPU_R5900
 		mfsa	v1
-		sd	v1, PT_SA(sp)
+		GPR_S	v1, PT_SA(sp)
 		mfhi1	v1
-		sd	v1, PT_HI1(sp)
+		GPR_S	v1, PT_HI1(sp)
 		mflo1	v1
-		sd	v1, PT_LO1(sp)
+		GPR_S	v1, PT_LO1(sp)
 #endif
 		.endm
 
@@ -262,7 +350,14 @@
 		.if \docfi
 		.cfi_def_cfa sp,0
 		.endif
-		cfi_st	k0, PT_R29, \docfi
+		/*
+		 * $sp is a plain 64-bit pointer; its upper half is not user
+		 * state.  Store zero explicitly rather than whatever k0
+		 * happens to carry in bits 127..64.
+		 */
+		GPR_S	k0, PT_R29(sp)
+		SAVE_ZERO_HI PT_R29
+		cfi_rel_offset k0, PT_R29, \docfi
 		cfi_rel_offset  sp, PT_R29, \docfi
 		cfi_st	v1, PT_R3, \docfi
 		/*
@@ -270,7 +365,7 @@
 		 * but the FPU emulator and gdb remote debug stub
 		 * need it to operate correctly
 		 */
-		LONG_S	$0, PT_R0(sp)
+		GPR_S	$0, PT_R0(sp)
 #ifdef CONFIG_CPU_R5900
 		sync.p
 #endif
@@ -330,17 +425,17 @@
 		.macro	RESTORE_AT docfi=0
 		.set	push
 		.set	noat
-		cfi_ld	$1, PT_R1, \docfi
+		cfi_ld128 $1, PT_R1, \docfi
 		.set	pop
 		.endm
 
 		.macro	RESTORE_TEMP docfi=0
 #ifdef CONFIG_CPU_R5900
-		ld	v1, PT_LO1(sp)
+		GPR_L	v1, PT_LO1(sp)
 		mtlo1	v1
-		ld	v1, PT_HI1(sp)
+		GPR_L	v1, PT_HI1(sp)
 		mthi1	v1
-		ld	v1, PT_SA(sp)
+		GPR_L	v1, PT_SA(sp)
 		mtsa	v1
 #endif
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
@@ -349,19 +444,19 @@
 #endif
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 		LONG_L	$14, PT_ACX(sp)
-		LONG_L	$24, PT_LO(sp)
-		LONG_L	$15, PT_HI(sp)
+		HILO_L	$24, PT_LO(sp)
+		HILO_L	$15, PT_HI(sp)
 #elif !defined(CONFIG_CPU_MIPSR6)
-		LONG_L	$24, PT_LO(sp)
-		LONG_L	$15, PT_HI(sp)
+		HILO_L	$24, PT_LO(sp)
+		HILO_L	$15, PT_HI(sp)
 #endif
 #ifdef CONFIG_32BIT
-		cfi_ld	$8, PT_R8, \docfi
-		cfi_ld	$9, PT_R9, \docfi
+		cfi_ld128 $8, PT_R8, \docfi
+		cfi_ld128 $9, PT_R9, \docfi
 #endif
-		cfi_ld	$10, PT_R10, \docfi
-		cfi_ld	$11, PT_R11, \docfi
-		cfi_ld	$12, PT_R12, \docfi
+		cfi_ld128 $10, PT_R10, \docfi
+		cfi_ld128 $11, PT_R11, \docfi
+		cfi_ld128 $12, PT_R12, \docfi
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
 		mtlhx	$14
 		mtlhx	$15
@@ -370,79 +465,27 @@
 		mtlo	$24
 		mthi	$15
 #endif
-		cfi_ld	$13, PT_R13, \docfi
-		cfi_ld	$14, PT_R14, \docfi
-		cfi_ld	$15, PT_R15, \docfi
-		cfi_ld	$24, PT_R24, \docfi
+		cfi_ld128 $13, PT_R13, \docfi
+		cfi_ld128 $14, PT_R14, \docfi
+		cfi_ld128 $15, PT_R15, \docfi
+		cfi_ld128 $24, PT_R24, \docfi
 		.endm
 
 		.macro	RESTORE_STATIC docfi=0
-		cfi_ld	$16, PT_R16, \docfi
-		cfi_ld	$17, PT_R17, \docfi
-		cfi_ld	$18, PT_R18, \docfi
-		cfi_ld	$19, PT_R19, \docfi
-		cfi_ld	$20, PT_R20, \docfi
-		cfi_ld	$21, PT_R21, \docfi
-		cfi_ld	$22, PT_R22, \docfi
-		cfi_ld	$23, PT_R23, \docfi
-		cfi_ld	$30, PT_R30, \docfi
+		cfi_ld128 $16, PT_R16, \docfi
+		cfi_ld128 $17, PT_R17, \docfi
+		cfi_ld128 $18, PT_R18, \docfi
+		cfi_ld128 $19, PT_R19, \docfi
+		cfi_ld128 $20, PT_R20, \docfi
+		cfi_ld128 $21, PT_R21, \docfi
+		cfi_ld128 $22, PT_R22, \docfi
+		cfi_ld128 $23, PT_R23, \docfi
+		cfi_ld128 $30, PT_R30, \docfi
 		.endm
 
 		.macro	RESTORE_SP docfi=0
 		cfi_ld	sp, PT_R29, \docfi
 		.endm
-
-#ifdef CONFIG_CPU_R5900
-		/*
-		 * Reset bits 127..64 of 128-bit multimedia registers.
-		 *
-		 * Bits 127..64 are not used by the kernel but can be modified
-		 * by applications using the R5900 specific multimedia
-		 * instructions. Clearing them prevents leaking information
-		 * between processes. This is a provisional measure until full
-		 * 128-bit registers are saved/restored, possibly using SQ/LQ.
-		 */
-		.macro	RESET_MMR
-		.set	push
-		.set	noreorder
-		.set	noat
-		pcpyld	$1, $0, $1
-		pcpyld	$2, $0, $2
-		pcpyld	$3, $0, $3
-		pcpyld	$4, $0, $4
-		pcpyld	$5, $0, $5
-		pcpyld	$6, $0, $6
-		pcpyld	$7, $0, $7
-		pcpyld	$8, $0, $8
-		pcpyld	$9, $0, $9
-		pcpyld	$10, $0, $10
-		pcpyld	$11, $0, $11
-		pcpyld	$12, $0, $12
-		pcpyld	$13, $0, $13
-		pcpyld	$14, $0, $14
-		pcpyld	$15, $0, $15
-		pcpyld	$16, $0, $16
-		pcpyld	$17, $0, $17
-		pcpyld	$18, $0, $18
-		pcpyld	$19, $0, $19
-		pcpyld	$20, $0, $20
-		pcpyld	$21, $0, $21
-		pcpyld	$22, $0, $22
-		pcpyld	$23, $0, $23
-		pcpyld	$24, $0, $24
-		pcpyld	$25, $0, $25
-		pcpyld	$26, $0, $26
-		pcpyld	$27, $0, $27
-		pcpyld	$28, $0, $28
-		pcpyld	$29, $0, $29
-		pcpyld	$30, $0, $30
-		pcpyld	$31, $0, $31
-		.set	pop
-		.endm
-#else
-		.macro	RESET_MMR
-		.endm
-#endif
 
 #if defined(CONFIG_CPU_R3000)
 
@@ -488,10 +531,6 @@
 		.set	push
 		.set	reorder
 		.set	noat
-		RESET_MMR
-#ifdef CONFIG_CPU_R5900
-		sync.p
-#endif
 		mfc0	a0, CP0_STATUS
 		ori	a0, STATMASK
 		xori	a0, STATMASK
@@ -514,19 +553,33 @@
 #ifdef CONFIG_CPU_R5900
 		sync.p
 #endif
-		cfi_ld	$31, PT_R31, \docfi
-		cfi_ld	$28, PT_R28, \docfi
-		cfi_ld	$25, PT_R25, \docfi
+		cfi_ld128 $31, PT_R31, \docfi
+		cfi_ld128 $28, PT_R28, \docfi
+		cfi_ld128 $25, PT_R25, \docfi
 #ifdef CONFIG_64BIT
-		cfi_ld	$8, PT_R8, \docfi
-		cfi_ld	$9, PT_R9, \docfi
+		cfi_ld128 $8, PT_R8, \docfi
+		cfi_ld128 $9, PT_R9, \docfi
 #endif
-		cfi_ld	$7,  PT_R7, \docfi
-		cfi_ld	$6,  PT_R6, \docfi
-		cfi_ld	$5,  PT_R5, \docfi
-		cfi_ld	$4,  PT_R4, \docfi
-		cfi_ld	$3,  PT_R3, \docfi
-		cfi_ld	$2,  PT_R2, \docfi
+		cfi_ld128 $7,  PT_R7, \docfi
+		cfi_ld128 $6,  PT_R6, \docfi
+		cfi_ld128 $5,  PT_R5, \docfi
+		cfi_ld128 $4,  PT_R4, \docfi
+		cfi_ld128 $3,  PT_R3, \docfi
+		cfi_ld128 $2,  PT_R2, \docfi
+#ifdef CONFIG_CPU_R5900
+		/*
+		 * $sp is a plain 64-bit pointer, so its upper half is not
+		 * user state.  Clear it together with the upper halves of
+		 * k0/k1 while the kernel stack pointer is still valid.
+		 */
+		.set	push
+		.set	arch=r5900
+		.set	noat
+		pcpyld	$29, $0, $29
+		pcpyld	k0, $0, k0
+		pcpyld	k1, $0, k1
+		.set	pop
+#endif
 		.set	pop
 		.endm
 

@@ -1996,6 +1996,11 @@ void cpu_probe(void)
 	if (cpu_has_loongson_ext2)
 		elf_hwcap |= HWCAP_LOONGSON_EXT2;
 
+#if defined(CONFIG_CPU_R5900) && defined(CONFIG_MIPS_FP_SUPPORT)
+	/* The native FPU can be selected per process with prctl(). */
+	elf_hwcap |= HWCAP_MIPS_R5900_FPU;
+#endif
+
 	if (cpu_has_vz)
 		cpu_probe_vz(c);
 

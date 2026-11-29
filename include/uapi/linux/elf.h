@@ -539,6 +539,8 @@ typedef struct elf64_shdr {
 #define NT_MIPS_FP_MODE	0x801		/* MIPS floating-point mode */
 #define NN_MIPS_MSA	"LINUX"
 #define NT_MIPS_MSA	0x802		/* MIPS SIMD registers */
+#define NN_MIPS_R5900	"LINUX"
+#define NT_MIPS_R5900	0x803		/* MIPS R5900 128-bit GPR upper halves */
 #define NN_RISCV_CSR	"LINUX"
 #define NT_RISCV_CSR	0x900		/* RISC-V Control and Status Registers */
 #define NN_RISCV_VECTOR	"LINUX"

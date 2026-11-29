@@ -67,6 +67,9 @@ void output_ptreg_defines(void)
 	OFFSET(PT_R29, pt_regs, regs[29]);
 	OFFSET(PT_R30, pt_regs, regs[30]);
 	OFFSET(PT_R31, pt_regs, regs[31]);
+#ifdef CONFIG_CPU_R5900
+	OFFSET(PT_RHI0, pt_regs, regs_hi[0]);
+#endif
 	OFFSET(PT_LO, pt_regs, lo);
 	OFFSET(PT_HI, pt_regs, hi);
 #ifdef CONFIG_CPU_HAS_SMARTMIPS
@@ -137,6 +140,17 @@ void output_thread_defines(void)
 	OFFSET(THREAD_REG29, task_struct, thread.reg29);
 	OFFSET(THREAD_REG30, task_struct, thread.reg30);
 	OFFSET(THREAD_REG31, task_struct, thread.reg31);
+#ifdef CONFIG_CPU_R5900
+	OFFSET(THREAD_REG16_HI, task_struct, thread.reg16_hi);
+	OFFSET(THREAD_REG17_HI, task_struct, thread.reg17_hi);
+	OFFSET(THREAD_REG18_HI, task_struct, thread.reg18_hi);
+	OFFSET(THREAD_REG19_HI, task_struct, thread.reg19_hi);
+	OFFSET(THREAD_REG20_HI, task_struct, thread.reg20_hi);
+	OFFSET(THREAD_REG21_HI, task_struct, thread.reg21_hi);
+	OFFSET(THREAD_REG22_HI, task_struct, thread.reg22_hi);
+	OFFSET(THREAD_REG23_HI, task_struct, thread.reg23_hi);
+	OFFSET(THREAD_REG30_HI, task_struct, thread.reg30_hi);
+#endif
 	OFFSET(THREAD_STATUS, task_struct,
 	       thread.cp0_status);
 

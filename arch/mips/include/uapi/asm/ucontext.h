@@ -40,6 +40,21 @@ struct msa_extcontext {
 	unsigned int		csr;
 };
 
+/**
+ * struct r5900_extcontext - R5900 MMI extended context structure
+ * @ext:	the extended context header, with magic == R5900_EXTCONTEXT_MAGIC
+ * @hi:		bits 127..64 of each of the 32 general purpose registers
+ *
+ * The R5900 has 128-bit general purpose registers.  The low 64 bits are
+ * saved in struct sigcontext; this structure holds the upper halves.
+ */
+struct r5900_extcontext {
+	struct extcontext	ext;
+#define R5900_EXTCONTEXT_MAGIC	0x78453539	/* xE59 */
+
+	unsigned long long	hi[32];
+};
+
 #define END_EXTCONTEXT_MAGIC	0x78454e44	/* xEND */
 
 /**

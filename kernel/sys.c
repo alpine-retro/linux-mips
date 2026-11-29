@@ -2732,6 +2732,18 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
 	case PR_GET_FP_MODE:
 		error = GET_FP_MODE(me);
 		break;
+#if defined(CONFIG_CPU_R5900) && defined(CONFIG_MIPS_FP_SUPPORT)
+	case PR_SET_R5900_FPU:
+		if (arg2 > 1 || arg3 || arg4 || arg5)
+			return -EINVAL;
+		error = mips_set_r5900_fpu_mode(me, arg2);
+		break;
+	case PR_GET_R5900_FPU:
+		if (arg2 || arg3 || arg4 || arg5)
+			return -EINVAL;
+		error = mips_get_r5900_fpu_mode(me);
+		break;
+#endif
 	case PR_SVE_SET_VL:
 		error = SVE_SET_VL(arg2);
 		break;

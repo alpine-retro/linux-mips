@@ -39,7 +39,7 @@ int perf_reg_validate(u64 mask, bool simd_enabled)
 
 u64 perf_reg_value(struct pt_regs *regs, int idx)
 {
-	long v;
+	mips_gpr_t v;
 
 	switch (idx) {
 	case PERF_REG_MIPS_PC:
@@ -57,6 +57,9 @@ u64 perf_reg_value(struct pt_regs *regs, int idx)
 		return 0;
 	}
 
-	return (s64)v; /* Sign extend if 32-bit. */
+	/* Sign extend if 32-bit. */
+	if (IS_ENABLED(CONFIG_CPU_HAS_64BIT_USER_GPRS))
+		return v;
+	return (s64)(long)v;
 }
 

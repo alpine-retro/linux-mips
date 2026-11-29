@@ -263,28 +263,95 @@ static int restore_msa_extcontext(void __user *buf, unsigned int size)
 
 #endif /* !CONFIG_CPU_HAS_MSA */
 
-static int save_extcontext(void __user *buf)
+#ifdef CONFIG_CPU_R5900
+/*
+ * The R5900 has 128-bit GPRs.  struct sigcontext stores the low 64 bits,
+ * this extended context preserves bits 127..64 across signal handling.
+ */
+static int save_r5900_extcontext(void __user *buf, struct pt_regs *regs)
 {
-	int sz;
+	struct r5900_extcontext __user *r5900 = buf;
+	int i, err = 0;
+
+	for (i = 0; i < 32; i++) {
+		u64 hi = 0;
+
+		/*
+		 * $0 is hardwired, $26/$27 are not user register state and
+		 * the entry code cannot preserve bits 127..64 of $29 because
+		 * the user stack pointer is copied into k0.
+		 */
+		if (i != 0 && i != 26 && i != 27 && i != 29)
+			hi = regs->regs_hi[i];
+		err |= __put_user(hi, &r5900->hi[i]);
+	}
+
+	err |= __put_user(R5900_EXTCONTEXT_MAGIC, &r5900->ext.magic);
+	err |= __put_user(sizeof(*r5900), &r5900->ext.size);
+
+	return err ? -EFAULT : sizeof(*r5900);
+}
+
+static int restore_r5900_extcontext(void __user *buf, unsigned int size,
+				    struct pt_regs *regs)
+{
+	struct r5900_extcontext __user *r5900 = buf;
+	unsigned long long hi;
+	int i, err = 0;
+
+	if (size != sizeof(*r5900))
+		return -EINVAL;
+
+	for (i = 0; i < 32; i++) {
+		hi = 0;
+		err |= __get_user(hi, &r5900->hi[i]);
+		regs->regs_hi[i] = hi;
+	}
+
+	return err;
+}
+#else
+static int save_r5900_extcontext(void __user *buf, struct pt_regs *regs)
+{
+	return 0;
+}
+
+static int restore_r5900_extcontext(void __user *buf, unsigned int size,
+				    struct pt_regs *regs)
+{
+	return SIGSYS;
+}
+#endif /* CONFIG_CPU_R5900 */
+
+static int save_extcontext(void __user *buf, struct pt_regs *regs)
+{
+	int sz, total = 0;
 
 	sz = save_msa_extcontext(buf);
 	if (sz < 0)
 		return sz;
 	buf += sz;
+	total += sz;
+
+	sz = save_r5900_extcontext(buf, regs);
+	if (sz < 0)
+		return sz;
+	buf += sz;
+	total += sz;
 
 	/* If no context was saved then trivially return */
-	if (!sz)
+	if (!total)
 		return 0;
 
 	/* Write the end marker */
 	if (__put_user(END_EXTCONTEXT_MAGIC, (u32 *)buf))
 		return -EFAULT;
 
-	sz += sizeof(((struct extcontext *)NULL)->magic);
-	return sz;
+	total += sizeof(((struct extcontext *)NULL)->magic);
+	return total;
 }
 
-static int restore_extcontext(void __user *buf)
+static int restore_extcontext(void __user *buf, struct pt_regs *regs)
 {
 	struct extcontext ext;
 	int err;
@@ -307,6 +374,10 @@ static int restore_extcontext(void __user *buf)
 			err = restore_msa_extcontext(buf, ext.size);
 			break;
 
+		case R5900_EXTCONTEXT_MAGIC:
+			err = restore_r5900_extcontext(buf, ext.size, regs);
+			break;
+
 		default:
 			err = -EINVAL;
 			break;
@@ -322,7 +393,7 @@ static int restore_extcontext(void __user *buf)
 /*
  * Helper routines
  */
-int protected_save_fp_context(void __user *sc)
+int protected_save_fp_context(struct pt_regs *regs, void __user *sc)
 {
 	struct mips_abi *abi = current->thread.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
@@ -367,7 +438,7 @@ int protected_save_fp_context(void __user *sc)
 	}
 
 fp_done:
-	ext_sz = err = save_extcontext(sc_to_extcontext(sc));
+	ext_sz = err = save_extcontext(sc_to_extcontext(sc), regs);
 	if (err < 0)
 		return err;
 	used |= ext_sz ? USED_EXTCONTEXT : 0;
@@ -375,7 +446,7 @@ fp_done:
 	return __put_user(used, used_math);
 }
 
-int protected_restore_fp_context(void __user *sc)
+int protected_restore_fp_context(struct pt_regs *regs, void __user *sc)
 {
 	struct mips_abi *abi = current->thread.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
@@ -431,7 +502,7 @@ int protected_restore_fp_context(void __user *sc)
 
 fp_done:
 	if (!err && (used & USED_EXTCONTEXT))
-		err = restore_extcontext(sc_to_extcontext(sc));
+		err = restore_extcontext(sc_to_extcontext(sc), regs);
 
 	return err ?: sig;
 }
@@ -467,7 +538,7 @@ int setup_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 	 * Save FPU state to signal context. Signal handler
 	 * will "inherit" current FPU state.
 	 */
-	err |= protected_save_fp_context(sc);
+	err |= protected_save_fp_context(regs, sc);
 
 	return err;
 }
@@ -486,6 +557,10 @@ static size_t extcontext_max_size(void)
 
 	if (thread_msa_context_live())
 		sz += sizeof(struct msa_extcontext);
+
+#ifdef CONFIG_CPU_R5900
+	sz += sizeof(struct r5900_extcontext);
+#endif
 
 	/* If any context is saved then we'll append the end marker */
 	if (sz)
@@ -539,10 +614,21 @@ int restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 		err |= __get_user(treg, &sc->sc_dsp); wrdsp(treg, DSP_MASK);
 	}
 
-	for (i = 1; i < 32; i++)
-		err |= __get_user(regs->regs[i], &sc->sc_regs[i]);
+	for (i = 1; i < 32; i++) {
+#ifdef CONFIG_CPU_HAS_64BIT_USER_GPRS
+		u64 val;
 
-	return err ?: protected_restore_fp_context(sc);
+		err |= __get_user(val, &sc->sc_regs[i]);
+		regs->regs[i] = val;
+#else
+		u32 val;
+
+		err |= __get_user(val, &sc->sc_regs[i]);
+		regs->regs[i] = (s32)val;
+#endif
+	}
+
+	return err ?: protected_restore_fp_context(regs, sc);
 }
 
 #ifdef CONFIG_WAR_ICACHE_REFILLS
@@ -642,7 +728,7 @@ asmlinkage void sys_sigreturn(void)
 	int sig;
 
 	regs = current_pt_regs();
-	frame = (struct sigframe __user *)regs->regs[29];
+	frame = (struct sigframe __user *)(unsigned long)regs->regs[29];
 	if (!access_ok(frame, sizeof(*frame)))
 		goto badframe;
 	if (__copy_from_user(&blocked, &frame->sf_mask, sizeof(blocked)))
@@ -679,7 +765,7 @@ asmlinkage void sys_rt_sigreturn(void)
 	int sig;
 
 	regs = current_pt_regs();
-	frame = (struct rt_sigframe __user *)regs->regs[29];
+	frame = (struct rt_sigframe __user *)(unsigned long)regs->regs[29];
 	if (!access_ok(frame, sizeof(*frame)))
 		goto badframe;
 	if (__copy_from_user(&set, &frame->rs_uc.uc_sigmask, sizeof(set)))

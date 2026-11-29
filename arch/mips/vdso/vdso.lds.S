@@ -37,6 +37,14 @@ SECTIONS
 
 	.reginfo	: { *(.reginfo) }		:text :reginfo
 
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * The elf32lr5900 ps2dev linker emulation maps .dynamic, .hash,
+	 * .dynsym, .dynstr and everything between them into PT_DYNAMIC, and
+	 * requires .dynamic to come first.  Keep these sections in that order
+	 * for R5900 instead of the usual ELF layout.
+	 */
+	.dynamic	: { *(.dynamic) }		:text :dynamic
 	.hash		: { *(.hash) }			:text
 	.gnu.hash	: { *(.gnu.hash) }
 	.dynsym		: { *(.dynsym) }
@@ -44,6 +52,15 @@ SECTIONS
 	.gnu.version	: { *(.gnu.version) }
 	.gnu.version_d	: { *(.gnu.version_d) }
 	.gnu.version_r	: { *(.gnu.version_r) }
+#else
+	.hash		: { *(.hash) }			:text
+	.gnu.hash	: { *(.gnu.hash) }
+	.dynsym		: { *(.dynsym) }
+	.dynstr		: { *(.dynstr) }
+	.gnu.version	: { *(.gnu.version) }
+	.gnu.version_d	: { *(.gnu.version_d) }
+	.gnu.version_r	: { *(.gnu.version_r) }
+#endif
 
 	.note		: { *(.note.*) }		:text :note
 
@@ -55,7 +72,9 @@ SECTIONS
 	.eh_frame_hdr	: { *(.eh_frame_hdr) }		:text :eh_frame_hdr
 	.eh_frame	: { KEEP (*(.eh_frame)) }	:text
 
+#ifndef CONFIG_CPU_R5900
 	.dynamic	: { *(.dynamic) }		:text :dynamic
+#endif
 
 	.rodata		: { *(.rodata*) }		:text
 	.got		: { *(.got) }
