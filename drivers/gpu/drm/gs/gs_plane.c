@@ -211,13 +211,19 @@ static const struct drm_plane_funcs gs_plane_funcs = {
 
 int gs_plane_init(struct gs_device *gs)
 {
+	int ret;
 
 	/* FIXME: Look at tve200_display_init */
 
-	drm_plane_helper_add(&gs->plane, &gs_plane_helper_funcs);
-	drm_plane_enable_fb_damage_clips(&gs->plane);
-	return drm_universal_plane_init(&gs->dev, &gs->plane,
+	ret = drm_universal_plane_init(&gs->dev, &gs->plane,
 				drm_crtc_mask(&gs->crtc), &gs_plane_funcs,
 		gs_pixel_formats, ARRAY_SIZE(gs_pixel_formats),
 		NULL, DRM_PLANE_TYPE_PRIMARY, NULL);
+	if (ret)
+		return ret;
+
+	drm_plane_helper_add(&gs->plane, &gs_plane_helper_funcs);
+	drm_plane_enable_fb_damage_clips(&gs->plane);
+
+	return 0;
 }
