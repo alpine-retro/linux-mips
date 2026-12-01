@@ -177,10 +177,25 @@ static int gs_probe(struct platform_device *pdev)
 	gs->package.capacity = (PAGE_SIZE << gs->package.order) /
 			       sizeof(union package);
 
+	gs->download.order = gs->package.order;
+	gs->download.buffer = (union package *)
+		__get_free_pages(GFP_DMA | __GFP_NOWARN, gs->download.order);
+	if (!gs->download.buffer) {
+		gs->download.order = 0;
+		gs->download.buffer = (union package *)__get_free_page(GFP_DMA);
+	}
+	if (!gs->download.buffer) {
+		dev_err(&pdev->dev, "Failed to allocate download buffer\n");
+		err = -ENOMEM;
+		goto err_package;
+	}
+	gs->download.capacity = (PAGE_SIZE << gs->download.order) /
+				sizeof(union package);
+
 	err = gs_ring_init(gs);
 	if (err) {
 		dev_err(&pdev->dev, "Failed to allocate command ring\n");
-		goto err_package;
+		goto err_download;
 	}
 
 	dev = &gs->dev;
@@ -253,6 +268,8 @@ err_free_vsync:
 err_mode_config:
 	drm_mode_config_cleanup(dev);
 	gs_ring_fini(gs);
+err_download:
+	free_pages((unsigned long)gs->download.buffer, gs->download.order);
 err_package:
 	free_pages((unsigned long)gs->package.buffer, gs->package.order);
 err_vram:
@@ -282,6 +299,7 @@ static void gs_remove(struct platform_device *pdev)
 
 	gs_fence_fini(gs);
 	gs_ring_fini(gs);
+	free_pages((unsigned long)gs->download.buffer, gs->download.order);
 	free_pages((unsigned long)gs->package.buffer, gs->package.order);
 	gs_vram_fini(&gs->vram);
 }

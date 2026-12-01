@@ -99,6 +99,16 @@ struct gs_device {
 		union package *buffer;
 	} package;
 
+	/* Separate DMA buffer for VIF1 local-to-host downloads.  It must not
+	 * overlap the GIF packet buffer: VIF1 drains while GIF is still
+	 * consuming the packet.
+	 */
+	struct {
+		size_t capacity;
+		unsigned int order;
+		union package *buffer;
+	} download;
+
 	struct {
 		struct gs_submit_slot slot[GS_SUBMIT_SLOTS];
 		unsigned int order;

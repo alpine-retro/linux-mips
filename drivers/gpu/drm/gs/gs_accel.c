@@ -44,7 +44,6 @@
 
 #define VIF1_STAT		0x10003c00
 #define VIF1_STAT_FDR		(1u << 23)
-#define VIF1_STAT_BUSY		0x1f000000
 
 
 /**
@@ -122,6 +121,16 @@ static int gs_pkg_commit(struct gs_device *gs, struct gs_pkg *pkg)
 	int err;
 
 	err = gs_kick_buffer(gs, pkg->base, pkg->p - pkg->base, true, NULL);
+	mutex_unlock(&gs->submit_lock);
+
+	return err;
+}
+
+static int gs_pkg_kick(struct gs_device *gs, struct gs_pkg *pkg, u32 *seq)
+{
+	int err;
+
+	err = gs_kick_buffer(gs, pkg->base, pkg->p - pkg->base, false, seq);
 	mutex_unlock(&gs->submit_lock);
 
 	return err;
@@ -433,57 +442,37 @@ static int gs_upload(struct gs_device *gs, struct gs_gem_object *obj,
 	return err;
 }
 
-static bool gs_poll_finish(void)
+static int gs_vif1_start(void *buffer, size_t bytes)
 {
-	unsigned long timeout = jiffies + msecs_to_jiffies(500);
-
-	while (time_before(jiffies, timeout)) {
-		if (gs_read_csr().finish) {
-			GS_WRITE_CSR(.finish = 1);
-			return true;
-		}
-		cpu_relax();
-	}
-
-	return false;
-}
-
-static int gs_vif1_receive(void *buffer, size_t bytes)
-{
-	unsigned long timeout;
-	u32 stat;
+	int stat;
 
 	if (bytes & 0xf)
 		return -EINVAL;
 
-	timeout = jiffies + msecs_to_jiffies(1000);
-	while ((__raw_readl((void __iomem *)VIF1_STAT) & VIF1_STAT_BUSY) &&
-	       time_before(jiffies, timeout))
-		cpu_relax();
-	if (__raw_readl((void __iomem *)VIF1_STAT) & VIF1_STAT_BUSY)
-		return -ETIMEDOUT;
-
 	if (ps2_ee_dmac_busy(PS2_DMAC_VIF1))
 		return -EBUSY;
 
-	__raw_writel(VIF1_STAT_FDR, (void __iomem *)VIF1_STAT);
+	__raw_writel(VIF1_STAT_FDR, (void __iomem *)KSEG1ADDR(VIF1_STAT));
 	GS_WRITE_BUSDIR(.dir = 1);
-
 	dma_cache_wback_inv((unsigned long)buffer, bytes);
 
 	stat = ps2_ee_dmac_start(PS2_DMAC_VIF1, virt_to_phys(buffer),
 				 bytes / 16, PS2_DMA_CHCR_START, NULL, NULL);
-	if (stat)
-		return stat;
+	return stat;
+}
 
-	timeout = jiffies + msecs_to_jiffies(1000);
+static int gs_vif1_wait(void *buffer, size_t bytes)
+{
+	unsigned long timeout = jiffies + msecs_to_jiffies(1000);
+	int stat;
+
 	while (ps2_ee_dmac_busy(PS2_DMAC_VIF1) &&
 	       time_before(jiffies, timeout))
 		cpu_relax();
 
-	stat = ps2_ee_dmac_busy(PS2_DMAC_VIF1) ? -ETIMEDOUT : 0;
+	stat = ps2_ee_dmac_busy(PS2_DMAC_VIF1) ? -EIO : 0;
 	ps2_ee_dmac_stop(PS2_DMAC_VIF1);
-	__raw_writel(0, (void __iomem *)VIF1_STAT);
+	__raw_writel(0, (void __iomem *)KSEG1ADDR(VIF1_STAT));
 	GS_WRITE_BUSDIR(.dir = 0);
 
 	if (stat)
@@ -512,7 +501,7 @@ static int gs_download(struct gs_device *gs, struct gs_gem_object *obj,
 	    (u32)dy + height > obj->res.height)
 		return -EINVAL;
 
-	rows_per = (gs->package.capacity * 16) / rowbytes;
+	rows_per = (gs->download.capacity * 16) / rowbytes;
 	if (!rows_per)
 		return -EINVAL;
 
@@ -556,24 +545,31 @@ static int gs_download(struct gs_device *gs, struct gs_gem_object *obj,
 			   (union gif_reg) { .trxdir = {
 				.xdir = gs_trxdir_local_to_host } });
 
-		/* Arm FINISH before the transfer starts. */
-		GS_WRITE_CSR(.finish = 1);
+		u32 seq;
 
-		err = gs_pkg_commit(gs, &pkg);
+		/* Kick the GIF packet first: the GS then has a transfer to
+		 * drain, and the VIF1 channel can be armed without racing an
+		 * empty FIFO.
+		 */
+		err = gs_pkg_kick(gs, &pkg, &seq);
 		if (err)
 			break;
 
-		if (!gs_poll_finish()) {
-			err = -ETIMEDOUT;
+		err = gs_vif1_start(gs->download.buffer, rows * rowbytes);
+		if (err) {
+			gs_wait_sequence(gs, seq, 0);
 			break;
 		}
 
-		err = gs_vif1_receive(gs->package.buffer, rows * rowbytes);
+		err = gs_vif1_wait(gs->download.buffer, rows * rowbytes);
+		if (err)
+			break;
+		err = gs_wait_sequence(gs, seq, 0);
 		if (err)
 			break;
 
 		for (i = 0; i < rows; i++) {
-			const u8 *src = (const u8 *)gs->package.buffer +
+			const u8 *src = (const u8 *)gs->download.buffer +
 				i * rowbytes + x * cpp;
 
 			memcpy((u8 *)map.vaddr + (dy + r + i) * obj->pitch +
