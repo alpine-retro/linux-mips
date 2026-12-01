@@ -208,12 +208,12 @@ static bool sif_smflag_bootend(void)
 
 static bool sif0_busy(void)
 {
-	return (inl(DMAC_SIF0_CHCR) & DMAC_CHCR_BUSY) != 0;
+	return ps2_ee_dmac_busy(PS2_DMAC_SIF0);
 }
 
 static bool sif1_busy(void)
 {
-	return (inl(DMAC_SIF1_CHCR) & DMAC_CHCR_BUSY) != 0;
+	return ps2_ee_dmac_busy(PS2_DMAC_SIF1);
 }
 
 /*
@@ -284,11 +284,9 @@ static int sif1_write_ert_int_0(const struct sif_cmd_header *header,
 	madr = virt_to_phys(dma_buffer);
 	dma_cache_wback((unsigned long)dma_buffer, dma_nbytes);
 
-	outl(madr, DMAC_SIF1_MADR);
-	outl(nbytes_to_qwc(dma_nbytes), DMAC_SIF1_QWC);
-	outl(DMAC_CHCR_SENDN_TIE, DMAC_SIF1_CHCR);
-
-	return 0;
+	return ps2_ee_dmac_start(PS2_DMAC_SIF1, madr,
+				 nbytes_to_qwc(dma_nbytes), DMAC_CHCR_SENDN,
+				 NULL, NULL);
 }
 
 static int sif1_write(const struct sif_cmd_header *header,
@@ -305,9 +303,7 @@ static int sif1_write_irq(const struct sif_cmd_header *header,
 
 static void sif0_reset_dma(void)
 {
-	outl(0, DMAC_SIF0_QWC);
-	outl(0, DMAC_SIF0_MADR);
-	outl(DMAC_CHCR_RECVC_TIE, DMAC_SIF0_CHCR);
+	ps2_ee_dmac_restart(PS2_DMAC_SIF0, 0, 0, DMAC_CHCR_RECVC_TIE);
 }
 
 int sif_cmd_opt_data(u32 cmd, u32 opt, const void *pkt,
@@ -702,12 +698,8 @@ static int sif_request_cmds(void)
 
 static void sif_disable_dma(void)
 {
-	outl(DMAC_CHCR_STOP, DMAC_SIF0_CHCR);
-	outl(0, DMAC_SIF0_MADR);
-	outl(0, DMAC_SIF0_QWC);
-	inl(DMAC_SIF0_QWC);
-
-	outl(DMAC_CHCR_STOP, DMAC_SIF1_CHCR);
+	ps2_ee_dmac_stop(PS2_DMAC_SIF0);
+	ps2_ee_dmac_stop(PS2_DMAC_SIF1);
 }
 
 /**

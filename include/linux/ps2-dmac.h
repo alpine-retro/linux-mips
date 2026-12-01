@@ -7,7 +7,10 @@
 #ifndef __LINUX_PS2_DMAC_H
 #define __LINUX_PS2_DMAC_H
 
+#include <linux/bits.h>
 #include <linux/types.h>
+
+#define PS2_DMA_CHCR_START	BIT(8)
 
 enum ps2_ee_dmac_channel {
 	PS2_DMAC_VIF0 = 0,
@@ -32,6 +35,11 @@ int ps2_ee_dmac_register_complete(enum ps2_ee_dmac_channel channel,
 				  ps2_ee_dmac_complete_t complete, void *data);
 void ps2_ee_dmac_unregister_complete(enum ps2_ee_dmac_channel channel,
 				     ps2_ee_dmac_complete_t complete, void *data);
+void ps2_ee_dmac_stop(enum ps2_ee_dmac_channel channel);
+int ps2_ee_dmac_restart(enum ps2_ee_dmac_channel channel, dma_addr_t madr,
+			u32 qwc, u32 chcr);
+void ps2_ee_dma_prep_tag(u64 *tag, u32 nloop, u32 eop, u32 flg, u32 nreg,
+			 u32 reg0);
 bool ps2_ee_dmac_busy(enum ps2_ee_dmac_channel channel);
 void ps2_ee_dmac_irq(enum ps2_ee_dmac_channel channel);
 

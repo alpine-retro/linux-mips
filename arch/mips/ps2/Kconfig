@@ -1,6 +1,7 @@
 config PS2_GS
 	tristate "PlayStation 2 Graphics Synthesizer"
 	depends on SONY_PS2
+	select PS2_EE_DMAC
 	default y
 	help
 	  Say yes to enable the PlayStation 2 Graphics Synthesizer. The GS
@@ -18,6 +19,7 @@ config PS2_GS
 config PS2_IOP
 	tristate "PlayStation 2 I/O processor (IOP) support"
 	depends on SONY_PS2
+	select PS2_EE_DMAC
 	default y
 	help
 	  Support for the PlayStation 2 I/O processor, including SIF RPC and

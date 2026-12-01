@@ -32,6 +32,8 @@
 #include <drm/drm_gem_shmem_helper.h>
 
 #include <asm/mach-ps2/gif.h>
+
+#include <linux/ps2-dmac.h>
 #include <asm/mach-ps2/gs-registers.h>
 
 #include <uapi/asm/gs.h>
@@ -595,12 +597,8 @@ static void gs_emit_env(struct gs_submit_ctx *ctx, union gif_data *env)
 		zmsk = 1;
 	}
 
-	env[0].tag = (struct gif_tag) {
-		.nloop = GS_ENV_QWORDS - 1,
-		.flg = gif_packed_mode,
-		.nreg = 1,
-		.eop = 1,
-	};
+	ps2_ee_dma_prep_tag((u64 *)&env[0].tag, GS_ENV_QWORDS - 1, 1,
+			    gif_packed_mode, 1, 0);
 	env[1].packed.ad = (struct gif_packed_ad) {
 		.addr = gs_addr_frame_1,
 		.data.frame_1 = { .fbp = fbp, .fbw = fbw, .psm = psm },
@@ -1030,13 +1028,8 @@ static int gs_submit_render_fence(struct gs_submit_ctx *ctx)
 				   DMA_RESV_USAGE_READ);
 
 	package = (union package *)gs->package.buffer;
-	package[0].gif.tag = (struct gif_tag) {
-		.nloop = 2,
-		.eop = 1,
-		.flg = gif_packed_mode,
-		.nreg = 1,
-		.reg0 = gif_reg_ad,
-	};
+	ps2_ee_dma_prep_tag((u64 *)&package[0].gif.tag, 2, 1,
+			    gif_packed_mode, 1, gif_reg_ad);
 	package[1].gif.packed.ad.addr = gs_addr_finish;
 	package[1].gif.packed.ad.data = (union gif_reg) {
 		.signal = { .id = 0, .mask = 0 }

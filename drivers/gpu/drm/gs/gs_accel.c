@@ -27,6 +27,8 @@
 #include <asm/mach-ps2/gif.h>
 #include <asm/mach-ps2/gs-registers.h>
 
+#include <linux/ps2-dmac.h>
+
 #include <uapi/asm/gif.h>
 #include <uapi/asm/gs.h>
 #include <uapi/drm/gs_drm.h>
@@ -44,11 +46,6 @@
 #define VIF1_STAT_FDR		(1u << 23)
 #define VIF1_STAT_BUSY		0x1f000000
 
-#define DMAC_VIF1_CHCR		0x10009000
-#define DMAC_VIF1_MADR		0x10009010
-#define DMAC_VIF1_QWC		0x10009020
-
-#define DMAC_CHCR_STR		(1u << 8)
 
 /**
  * struct gs_pkg - GIF packet builder
@@ -140,13 +137,8 @@ static void gs_emit_ad(struct gs_pkg *pkg, u8 addr, union gif_reg data)
 static void gs_emit_tag(struct gs_pkg *pkg, u32 nloop, u32 flg, u32 nreg,
 			u32 eop)
 {
-	pkg->p->gif.tag = (struct gif_tag) {
-		.nloop = nloop,
-		.eop = eop,
-		.flg = flg,
-		.nreg = nreg,
-		.reg0 = flg == gif_packed_mode ? gif_reg_ad : 0,
-	};
+	ps2_ee_dma_prep_tag((u64 *)&pkg->p->gif.tag, nloop, eop, flg, nreg,
+			    flg == gif_packed_mode ? gif_reg_ad : 0);
 	pkg->p++;
 }
 
@@ -471,7 +463,7 @@ static int gs_vif1_receive(void *buffer, size_t bytes)
 	if (__raw_readl((void __iomem *)VIF1_STAT) & VIF1_STAT_BUSY)
 		return -ETIMEDOUT;
 
-	if (__raw_readl((void __iomem *)DMAC_VIF1_CHCR) & DMAC_CHCR_STR)
+	if (ps2_ee_dmac_busy(PS2_DMAC_VIF1))
 		return -EBUSY;
 
 	__raw_writel(VIF1_STAT_FDR, (void __iomem *)VIF1_STAT);
@@ -479,22 +471,23 @@ static int gs_vif1_receive(void *buffer, size_t bytes)
 
 	dma_cache_wback_inv((unsigned long)buffer, bytes);
 
-	__raw_writel(virt_to_phys(buffer), (void __iomem *)DMAC_VIF1_MADR);
-	__raw_writel(bytes / 16, (void __iomem *)DMAC_VIF1_QWC);
-	__raw_writel(DMAC_CHCR_STR, (void __iomem *)DMAC_VIF1_CHCR);
+	stat = ps2_ee_dmac_start(PS2_DMAC_VIF1, virt_to_phys(buffer),
+				 bytes / 16, PS2_DMA_CHCR_START, NULL, NULL);
+	if (stat)
+		return stat;
 
 	timeout = jiffies + msecs_to_jiffies(1000);
-	while ((__raw_readl((void __iomem *)DMAC_VIF1_CHCR) & DMAC_CHCR_STR) &&
+	while (ps2_ee_dmac_busy(PS2_DMAC_VIF1) &&
 	       time_before(jiffies, timeout))
 		cpu_relax();
 
-	stat = __raw_readl((void __iomem *)DMAC_VIF1_CHCR);
-	__raw_writel(0, (void __iomem *)DMAC_VIF1_CHCR);
+	stat = ps2_ee_dmac_busy(PS2_DMAC_VIF1) ? -ETIMEDOUT : 0;
+	ps2_ee_dmac_stop(PS2_DMAC_VIF1);
 	__raw_writel(0, (void __iomem *)VIF1_STAT);
 	GS_WRITE_BUSDIR(.dir = 0);
 
-	if (stat & DMAC_CHCR_STR)
-		return -ETIMEDOUT;
+	if (stat)
+		return stat;
 
 	dma_cache_inv((unsigned long)buffer, bytes);
 	return 0;

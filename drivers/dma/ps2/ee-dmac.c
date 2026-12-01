@@ -18,10 +18,13 @@
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
 #include <linux/spinlock.h>
+#include <linux/string.h>
 #include <linux/types.h>
 
 #include <asm/mach-ps2/dmac.h>
 #include <asm/mach-ps2/irq.h>
+
+#include <uapi/asm/gif.h>
 
 #include <linux/ps2-dmac.h>
 
@@ -119,6 +122,90 @@ out:
 	return err;
 }
 EXPORT_SYMBOL_GPL(ps2_ee_dmac_start);
+
+/**
+ * ps2_ee_dmac_stop - stop a channel and clear its address/count registers
+ * @channel: EE DMA channel
+ */
+void ps2_ee_dmac_stop(enum ps2_ee_dmac_channel channel)
+{
+	struct ps2_dmac_chan *chan;
+	unsigned long flags;
+
+	if (channel >= PS2_DMAC_NR_CHANNELS)
+		return;
+
+	chan = &ps2_dmac_chans[channel];
+
+	spin_lock_irqsave(&chan->lock, flags);
+	chan->complete = NULL;
+	chan->data = NULL;
+	outl(0, ps2_dmac_reg(channel, PS2_DMAC_CHCR));
+	outl(0, ps2_dmac_reg(channel, PS2_DMAC_MADR));
+	outl(0, ps2_dmac_reg(channel, PS2_DMAC_QWC));
+	spin_unlock_irqrestore(&chan->lock, flags);
+}
+EXPORT_SYMBOL_GPL(ps2_ee_dmac_stop);
+
+/**
+ * ps2_ee_dmac_restart - reprogram a channel that may still be running
+ * @channel: EE DMA channel
+ * @madr: physical address of the tag buffer
+ * @qwc: number of 128-bit quadwords
+ * @chcr: channel control value
+ *
+ * Unlike ps2_ee_dmac_start(), this does not reject a busy channel: it stops
+ * the old transfer first.  SIF0 uses it to arm the next receive descriptor.
+ *
+ * Return: 0
+ */
+int ps2_ee_dmac_restart(enum ps2_ee_dmac_channel channel, dma_addr_t madr,
+			u32 qwc, u32 chcr)
+{
+	struct ps2_dmac_chan *chan;
+	unsigned long flags;
+
+	if (channel >= PS2_DMAC_NR_CHANNELS)
+		return -EINVAL;
+
+	chan = &ps2_dmac_chans[channel];
+
+	spin_lock_irqsave(&chan->lock, flags);
+	chan->complete = NULL;
+	chan->data = NULL;
+	outl(0, ps2_dmac_reg(channel, PS2_DMAC_CHCR));
+	outl(lower_32_bits(madr), ps2_dmac_reg(channel, PS2_DMAC_MADR));
+	outl(qwc, ps2_dmac_reg(channel, PS2_DMAC_QWC));
+	outl(chcr, ps2_dmac_reg(channel, PS2_DMAC_CHCR));
+	spin_unlock_irqrestore(&chan->lock, flags);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(ps2_ee_dmac_restart);
+
+/**
+ * ps2_ee_dma_prep_tag - encode a GIF tag in the first quadword of a packet
+ * @tag: destination quadword
+ * @nloop: number of loops
+ * @eop: end-of-packet flag
+ * @flg: GIF format
+ * @nreg: number of registers
+ * @reg0: register field for packed A+D mode
+ */
+void ps2_ee_dma_prep_tag(u64 *tag, u32 nloop, u32 eop, u32 flg, u32 nreg,
+			 u32 reg0)
+{
+	const struct gif_tag value = {
+		.nloop = nloop,
+		.eop = eop,
+		.flg = flg,
+		.nreg = nreg,
+		.reg0 = reg0,
+	};
+
+	memcpy(tag, &value, sizeof(value));
+}
+EXPORT_SYMBOL_GPL(ps2_ee_dma_prep_tag);
 
 /**
  * ps2_ee_dmac_register_complete - register a persistent channel completion

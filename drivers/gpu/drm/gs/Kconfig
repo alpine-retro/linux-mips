@@ -6,6 +6,7 @@ config DRM_GS
 	select DRM_KMS_HELPER
 	select DRM_GEM_SHMEM_HELPER
 	select PS2_GS
+	select PS2_EE_DMAC
 	select DRM_CLIENT_SELECTION
 	default n
 	help
