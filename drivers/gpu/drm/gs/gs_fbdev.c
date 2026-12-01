@@ -8,14 +8,15 @@
  * pixels never reach the framebuffer object.
  *
  * Instead hand fbcon a physically contiguous lowmem buffer, which the CPU
- * reaches through the direct-mapped segment.  The damaged rows are copied into
- * the GEM object's pages before the damage handler runs, so the upload path
- * still sees ordinary shmem pages.
+ * reaches through the direct-mapped segment.  Rows that actually changed are
+ * copied into the GEM object's pages and uploaded to GS local memory right
+ * away, so an update no longer runs a full atomic commit per line of text.
  */
 
 #include <linux/fb.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/string.h>
 
 #include <drm/clients/drm_fbdev_helper.h>
 #include <drm/drm_client.h>
@@ -24,6 +25,8 @@
 #include <drm/drm_gem_shmem_helper.h>
 
 #include "gs_drm.h"
+#include "gs_gem.h"
+#include "gs_transfer.h"
 
 void gs_prom_console_disable(void);
 
@@ -33,6 +36,29 @@ void gs_prom_console_disable(void);
 static struct fb_ops gs_shmem_fb_ops;
 static struct fb_ops gs_fb_ops;
 
+/*
+ * Upload the rows [y1, y2) of the clip to GS local memory, remembering the
+ * first error so a failed transfer is not hidden by a later successful one.
+ */
+static void gs_fbdev_upload_rows(struct gs_device *gs,
+				 struct drm_framebuffer *fb,
+				 const struct drm_clip_rect *clip,
+				 int y1, int y2, int *err)
+{
+	struct drm_rect rect = {
+		.x1 = clip->x1, .y1 = y1,
+		.x2 = clip->x2, .y2 = y2,
+	};
+	int ret;
+
+	if (!fb->obj[0] || !to_gs_gem_obj(fb->obj[0])->vram)
+		return;
+
+	ret = gs_upload_fb(gs, fb, &rect);
+	if (ret && !*err)
+		*err = ret;
+}
+
 static int gs_fbdev_dirty(struct drm_fb_helper *helper, struct drm_clip_rect *clip)
 {
 	struct gs_device *gs = to_gs_device(helper->dev);
@@ -40,26 +66,45 @@ static int gs_fbdev_dirty(struct drm_fb_helper *helper, struct drm_clip_rect *cl
 	struct drm_gem_shmem_object *shmem = to_drm_gem_shmem_obj(fb->obj[0]);
 	unsigned int bpp = fb->format->cpp[0];
 	unsigned char *dst;
-	int y;
+	int y, run = -1, err = 0;
 
 	/* Call damage handlers only if necessary */
 	if (!(clip->x1 < clip->x2 && clip->y1 < clip->y2))
 		return 0;
 
-	if (gs->fbdev_shadow && shmem->pages) {
-		dst = page_address(shmem->pages[0]);
-		for (y = clip->y1; y < clip->y2; y++) {
-			unsigned long off = y * fb->pitches[0] + clip->x1 * bpp;
+	if (!gs->fbdev_shadow || !shmem->pages)
+		return 0;
 
-			memcpy(dst + off, (char *)gs->fbdev_shadow + off,
-			       (clip->x2 - clip->x1) * bpp);
+	/*
+	 * fbcon hands over the whole screen even for a single line of text, and
+	 * every uploaded row costs a GIF transfer, so compare the shadow with
+	 * what the framebuffer already holds and upload only the rows that
+	 * really changed. This cuts a console update from 480 transfers to the
+	 * 16 rows of one text line.
+	 */
+	dst = page_address(shmem->pages[0]);
+	for (y = clip->y1; y < clip->y2; y++) {
+		unsigned long off = y * fb->pitches[0] + clip->x1 * bpp;
+		size_t len = (clip->x2 - clip->x1) * bpp;
+		bool same = !memcmp(dst + off,
+				    (char *)gs->fbdev_shadow + off, len);
+
+		if (same) {
+			if (run >= 0) {
+				gs_fbdev_upload_rows(gs, fb, clip, run, y, &err);
+				run = -1;
+			}
+			continue;
 		}
+
+		memcpy(dst + off, (char *)gs->fbdev_shadow + off, len);
+		if (run < 0)
+			run = y;
 	}
+	if (run >= 0)
+		gs_fbdev_upload_rows(gs, fb, clip, run, clip->y2, &err);
 
-	if (fb->funcs->dirty)
-		return fb->funcs->dirty(fb, NULL, 0, 0, clip, 1);
-
-	return 0;
+	return err;
 }
 
 static const struct drm_fb_helper_funcs gs_fb_helper_funcs = {
