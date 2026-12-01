@@ -789,4 +789,19 @@ struct gs_dthe {
 	;))
 };
 
+/**
+ * struct gs_signal - SIGNAL register payload
+ * @id: identifier written to SIGLBLID.sigid
+ * @mask: bit mask selecting the identifier bits to update
+ *
+ * The SIGNAL register is a driver-only completion marker.  The kernel emits
+ * one after FINISH so that the interrupt handler can attribute the completed
+ * graphics work to a submission sequence.
+ */
+struct gs_signal {
+	__BITFIELD_FIELD(__u64 mask : 32,
+	__BITFIELD_FIELD(__u64 id : 32,
+	;))
+};
+
 #endif /* _UAPI_MIPS_ASM_GS_H */

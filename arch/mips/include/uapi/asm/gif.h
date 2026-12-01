@@ -135,6 +135,7 @@ union gif_reg {
 	struct gs_xyoffset_12 xyoffset_1;
 	struct gs_xyoffset_12 xyoffset_2;
 	struct gs_zbuf zbuf;
+	struct gs_signal signal;
 };
 
 struct gif_packed_ad {

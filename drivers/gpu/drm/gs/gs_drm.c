@@ -34,6 +34,7 @@
 #include "gs_connector.h"
 #include "gs_drm.h"
 #include "gs_cmd.h"
+#include "gs_fence.h"
 #include "gs_gem.h"
 #include "gs_ioctl.h"
 #include "gs_mode.h"
@@ -88,6 +89,38 @@ static irqreturn_t gs_gif_irq(int irq, void *arg)
 	return IRQ_HANDLED;
 }
 
+/**
+ * gs_signal_irq - retire render fences at the SIGNAL packet boundary
+ *
+ * SIGLBLID is read before acknowledging the level interrupt.  A single
+ * interrupt may cover several SIGNAL packets, so the identifier retires
+ * every fence up to it; packets are ordered with the drawing stream.
+ */
+static irqreturn_t gs_signal_irq(int irq, void *arg)
+{
+	struct gs_device *gs = arg;
+	u32 signal_id = lower_32_bits(gs_readq_siglblid());
+
+	gs_fence_signal_up_to(gs, signal_id);
+	gs_writeq_csr(BIT(IRQ_GS_SIGNAL - IRQ_GS));
+
+	return IRQ_HANDLED;
+}
+
+/**
+ * gs_finish_irq - acknowledge the FINISH packet boundary
+ *
+ * FINISH only drains the drawing pipeline; the render fence is retired by
+ * the following SIGNAL packet.  The event still has to be cleared, otherwise
+ * the GS keeps the completion pending and stalls further transfers.
+ */
+static irqreturn_t gs_finish_irq(int irq, void *arg)
+{
+	gs_writeq_csr(BIT(IRQ_GS_FINISH - IRQ_GS));
+
+	return IRQ_HANDLED;
+}
+
 static int gs_probe(struct platform_device *pdev)
 {
 	struct drm_device *dev;
@@ -105,6 +138,10 @@ static int gs_probe(struct platform_device *pdev)
 		return err;
 
 	err = gs_submit_init(gs);
+	if (err)
+		goto err_vram;
+
+	err = gs_fence_init(gs);
 	if (err)
 		goto err_vram;
 
@@ -166,11 +203,19 @@ static int gs_probe(struct platform_device *pdev)
 	if (err)
 		goto err_free_vsync;
 
+	err = request_irq(IRQ_GS_SIGNAL, gs_signal_irq, 0, "gs-signal", gs);
+	if (err)
+		goto err_free_gif;
+
+	err = request_irq(IRQ_GS_FINISH, gs_finish_irq, 0, "gs-finish", gs);
+	if (err)
+		goto err_free_signal;
+
 	drm_mode_config_reset(dev);
 
 	err = drm_dev_register(dev, 0);
 	if (err)
-		goto err_free_gif;
+		goto err_free_finish;
 
 	drm_client_setup(dev, NULL);
 
@@ -178,6 +223,10 @@ static int gs_probe(struct platform_device *pdev)
 
 	return 0;
 
+err_free_finish:
+	free_irq(IRQ_GS_FINISH, gs);
+err_free_signal:
+	free_irq(IRQ_GS_SIGNAL, gs);
 err_free_gif:
 	free_irq(IRQ_DMAC_GIF, gs);
 err_free_vsync:
@@ -197,6 +246,8 @@ static void gs_remove(struct platform_device *pdev)
 	struct gs_device *gs = platform_get_drvdata(pdev);
 	struct drm_device *dev = &gs->dev;
 
+	free_irq(IRQ_GS_FINISH, gs);
+	free_irq(IRQ_GS_SIGNAL, gs);
 	free_irq(IRQ_GS_VSYNC, gs);
 	drm_dev_unregister(dev);
 	drm_mode_config_cleanup(dev);
@@ -206,6 +257,7 @@ static void gs_remove(struct platform_device *pdev)
 
 	free_irq(IRQ_DMAC_GIF, gs);
 
+	gs_fence_fini(gs);
 	gs_ring_fini(gs);
 	free_pages((unsigned long)gs->package.buffer, gs->package.order);
 	gs_vram_fini(&gs->vram);

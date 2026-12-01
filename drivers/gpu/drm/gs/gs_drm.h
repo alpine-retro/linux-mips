@@ -14,6 +14,8 @@
 #include <drm/drm_encoder.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_plane.h>
+#include <linux/dma-fence.h>
+#include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/spinlock.h>
 #include <linux/wait.h>
@@ -45,6 +47,16 @@ struct gs_submit_slot {
 	union package *buffer;
 	u32 capacity;
 	u32 sequence;
+};
+
+/**
+ * struct gs_fence - render completion fence
+ * @base: DMA fence exposed through GEM reservations
+ * @node: pending list linkage
+ */
+struct gs_fence {
+	struct dma_fence base;
+	struct list_head node;
 };
 
 /**
@@ -108,6 +120,14 @@ struct gs_device {
 		u32 start;
 		u32 tail;
 	} kick;
+
+	struct {
+		u64 context;
+		u32 sequence;
+		u32 completed;
+		struct list_head pending;
+		spinlock_t lock;
+	} fence;
 
 	struct drm_framebuffer *scanout;
 

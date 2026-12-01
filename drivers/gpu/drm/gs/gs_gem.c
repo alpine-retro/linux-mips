@@ -5,6 +5,9 @@
  * Copyright (C) 2026 Fredrik Noring
  */
 
+#include <linux/dma-resv.h>
+#include <linux/jiffies.h>
+
 #include <drm/drm_device.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_gem_shmem_helper.h>
@@ -20,11 +23,15 @@ static void gs_gem_free(struct drm_gem_object *obj)
 
 	/*
 	 * A submission in flight addresses this block by its position in GS
-	 * local memory, not by the buffer, so let the pipeline drain before
-	 * the block can be handed to another buffer.
+	 * local memory, not by the buffer, so let the render fence and the
+	 * DMA pipeline drain before the block can be handed to another
+	 * buffer.
 	 */
-	if (gs && gs_obj->vram)
+	if (gs && gs_obj->vram) {
+		dma_resv_wait_timeout(obj->resv, DMA_RESV_USAGE_WRITE, true,
+				      MAX_SCHEDULE_TIMEOUT);
 		gs_wait_sequence(gs, READ_ONCE(gs->sequence), 0);
+	}
 
 	if (gs && gs_obj->vram)
 		gs_vram_free(&gs->vram, gs_obj->vram);

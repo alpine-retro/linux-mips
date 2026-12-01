@@ -75,8 +75,17 @@ static struct irqaction cascade_gs_irqaction = {
 
 int gs_irq_init(void)
 {
+	static bool initialized;
 	size_t i;
 	int err;
+
+	/*
+	 * Both the legacy GS platform driver and the DRM GS driver call this.
+	 * Only the first caller owns the hardware: re-running the reset would
+	 * mask the GS interrupt sources that the DRM driver has just enabled.
+	 */
+	if (initialized)
+		return 0;
 
 	gs_writeq_imr(0x7f00);	/* Disable GS interrupts */
 	gs_writeq_csr(0x00ff);	/* Clear GS events */
@@ -89,8 +98,12 @@ int gs_irq_init(void)
 			  cascade_gs_irqaction.flags,
 			  cascade_gs_irqaction.name,
 			  cascade_gs_irqaction.dev_id);
-	if (err)
+	if (err) {
 		pr_err("gs-irq: Failed to setup GS IRQs (err = %d)\n", err);
+		return err;
+	}
 
-	return err;
+	initialized = true;
+
+	return 0;
 }

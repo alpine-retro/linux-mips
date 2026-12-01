@@ -22,6 +22,7 @@
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 #include <linux/wait.h>
+#include <linux/dma-resv.h>
 
 #include <drm/drm_device.h>
 #include <drm/drm_file.h>
@@ -39,6 +40,7 @@
 
 #include "gs_cmd.h"
 #include "gs_drm.h"
+#include "gs_fence.h"
 #include "gs_gem.h"
 #include "gs_transfer.h"
 #include "gs_vram.h"
@@ -990,6 +992,66 @@ int gs_wait_sequence(struct gs_device *gs, u32 sequence, u64 timeout_ns)
 	}
 }
 
+/**
+ * gs_submit_render_fence - append FINISH and SIGNAL, publish the fence
+ * @ctx: submission context
+ *
+ * FINISH drains the drawing pipeline and SIGNAL writes the submission
+ * sequence to SIGLBLID.  The interrupt handler retires every fence up to
+ * that identifier, so coalesced SIGNAL interrupts cannot lose a fence.
+ *
+ * The fence packet uses the driver's private staging buffer, which is
+ * serialised by gs->submit_lock and remains valid until the DMA engine has
+ * consumed it.
+ *
+ * Return: 0 on success, otherwise a negative error number
+ */
+static int gs_submit_render_fence(struct gs_submit_ctx *ctx)
+{
+	struct gs_device *gs = ctx->gs;
+	struct dma_fence *fence;
+	union package *package;
+	u32 sequence, dma_sequence;
+	int err, i;
+
+	sequence = ++gs->fence.sequence;
+	fence = gs_fence_create(gs, sequence);
+	if (!fence)
+		return -ENOMEM;
+
+	if (ctx->target)
+		dma_resv_add_fence(ctx->target->base.base.resv, fence,
+				   DMA_RESV_USAGE_WRITE);
+	if (ctx->zbuf)
+		dma_resv_add_fence(ctx->zbuf->base.base.resv, fence,
+				   DMA_RESV_USAGE_WRITE);
+	for (i = 0; i < ctx->res_count; i++)
+		dma_resv_add_fence(ctx->res[i]->base.base.resv, fence,
+				   DMA_RESV_USAGE_READ);
+
+	package = (union package *)gs->package.buffer;
+	package[0].gif.tag = (struct gif_tag) {
+		.nloop = 2,
+		.eop = 1,
+		.flg = gif_packed_mode,
+		.nreg = 1,
+		.reg0 = gif_reg_ad,
+	};
+	package[1].gif.packed.ad.addr = gs_addr_finish;
+	package[1].gif.packed.ad.data = (union gif_reg) {
+		.signal = { .id = 0, .mask = 0 }
+	};
+	package[2].gif.packed.ad.addr = gs_addr_signal;
+	package[2].gif.packed.ad.data.signal.id = sequence;
+	package[2].gif.packed.ad.data.signal.mask = 0xffffffff;
+
+	err = gs_kick_buffer(gs, package, 3, false, &dma_sequence);
+	if (err)
+		gs_fence_abort(gs, fence, err);
+
+	return err;
+}
+
 int gs_submit_commands(struct gs_device *gs, struct drm_file *file_priv,
 		       u32 cmd_handle, u32 cmd_offset, u32 cmd_qwords,
 		       u32 res_count, const u32 __user *res_handles,
@@ -1006,7 +1068,7 @@ int gs_submit_commands(struct gs_device *gs, struct drm_file *file_priv,
 	u32 last = gs->sequence;
 	int err, i;
 
-	if (flags & ~DRM_GS_SUBMIT_SYNC)
+	if (flags & ~(DRM_GS_SUBMIT_SYNC | DRM_GS_SUBMIT_FENCE))
 		return -EINVAL;
 
 	if (res_count > GS_SUBMIT_MAX_RESOURCES)
@@ -1096,6 +1158,8 @@ int gs_submit_commands(struct gs_device *gs, struct drm_file *file_priv,
 		goto out_unmap;
 
 	err = gs_stream_commands(&ctx, buf, cmd_qwords, &last);
+	if (!err && (flags & DRM_GS_SUBMIT_FENCE))
+		err = gs_submit_render_fence(&ctx);
 	if (!err && (flags & DRM_GS_SUBMIT_SYNC))
 		err = gs_wait_sequence(gs, last, 0);
 

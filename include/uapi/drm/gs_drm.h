@@ -42,6 +42,8 @@ enum drm_gs_param {
 	DRM_GS_PARAM_VU1		= 6,
 	/* Last sequence number known to have completed. */
 	DRM_GS_PARAM_SEQUENCE		= 7,
+	/* Last render fence sequence known to have completed. */
+	DRM_GS_PARAM_RENDER_SEQUENCE	= 8,
 };
 
 enum drm_gs_opcode {
@@ -162,6 +164,13 @@ struct drm_gs_submit {
 
 /* Wait for the submission to complete before returning. */
 #define DRM_GS_SUBMIT_SYNC		(1 << 0)
+/*
+ * Append FINISH and SIGNAL to the display list and publish a render fence on
+ * the target, depth and resource buffers.  The fence completes when the GS
+ * reports the SIGNAL identifier, which is after FINISH has drained the
+ * drawing pipeline.
+ */
+#define DRM_GS_SUBMIT_FENCE		(1 << 1)
 
 /**
  * struct drm_gs_accel - validated two-dimensional drawing operation

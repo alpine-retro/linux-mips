@@ -78,6 +78,9 @@ static int gs_get_param_ioctl(struct drm_device *dev, void *data,
 	case DRM_GS_PARAM_SEQUENCE:
 		args->value = READ_ONCE(gs->completed);
 		return 0;
+	case DRM_GS_PARAM_RENDER_SEQUENCE:
+		args->value = READ_ONCE(gs->fence.completed);
+		return 0;
 	default:
 		return -EINVAL;
 	}
@@ -308,7 +311,7 @@ static int gs_submit_ioctl(struct drm_device *dev, void *data,
 	u32 sequence = 0;
 	int err;
 
-	if (args->flags & ~DRM_GS_SUBMIT_SYNC)
+	if (args->flags & ~(DRM_GS_SUBMIT_SYNC | DRM_GS_SUBMIT_FENCE))
 		return -EINVAL;
 
 	err = gs_submit_commands(gs, file_priv, args->cmd_handle,
