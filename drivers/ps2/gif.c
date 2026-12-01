@@ -173,7 +173,7 @@ int gif_submit_async(union gif_data *base_package, size_t package_count)
 
 #if IS_ENABLED(CONFIG_PS2_EE_DMAC)
 	err = ps2_ee_dmac_start(PS2_DMAC_GIF, madr, package_count,
-				DMAC_CHCR_SENDN_TIE, gif_dma_complete, NULL);
+				DMAC_CHCR_SENDN_TIE, NULL, NULL);
 	if (err)
 		atomic_dec(&gif_inflight);
 #else
@@ -190,11 +190,22 @@ EXPORT_SYMBOL_GPL(gif_submit_async);
 
 static int __init gif_init(void)
 {
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	int err;
+
+	err = ps2_ee_dmac_register_complete(PS2_DMAC_GIF, gif_dma_complete,
+					    NULL);
+	if (err)
+		return err;
+#endif
 	return 0;
 }
 
 static void __exit gif_exit(void)
 {
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	ps2_ee_dmac_unregister_complete(PS2_DMAC_GIF, gif_dma_complete, NULL);
+#endif
 }
 
 module_init(gif_init);

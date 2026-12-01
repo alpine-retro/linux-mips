@@ -28,6 +28,10 @@ typedef void (*ps2_ee_dmac_complete_t)(void *data);
 int ps2_ee_dmac_start(enum ps2_ee_dmac_channel channel, dma_addr_t madr,
 		      u32 qwc, u32 chcr, ps2_ee_dmac_complete_t complete,
 		      void *data);
+int ps2_ee_dmac_register_complete(enum ps2_ee_dmac_channel channel,
+				  ps2_ee_dmac_complete_t complete, void *data);
+void ps2_ee_dmac_unregister_complete(enum ps2_ee_dmac_channel channel,
+				     ps2_ee_dmac_complete_t complete, void *data);
 bool ps2_ee_dmac_busy(enum ps2_ee_dmac_channel channel);
 void ps2_ee_dmac_irq(enum ps2_ee_dmac_channel channel);
 

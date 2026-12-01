@@ -81,15 +81,22 @@ static irqreturn_t gs_vsync_irq(int irq, void *arg)
  * One interrupt is raised for each GIF DMA transfer. The transfer complete
  * interrupt is the fence that command slots and DRM_GS_WAIT_SEQ wait for.
  */
-static irqreturn_t gs_gif_irq(int irq, void *arg)
+static void gs_gif_complete(void *arg)
 {
 	struct gs_device *gs = arg;
 
 	gs_dma_complete(gs);
-	ps2_ee_dmac_irq(PS2_DMAC_GIF);
+}
+
+#if !IS_ENABLED(CONFIG_PS2_EE_DMAC)
+static irqreturn_t gs_gif_irq(int irq, void *arg)
+{
+	gs_dma_complete(arg);
+	gif_irq_complete();
 
 	return IRQ_HANDLED;
 }
+#endif
 
 /**
  * gs_signal_irq - retire render fences at the SIGNAL packet boundary
@@ -201,9 +208,15 @@ static int gs_probe(struct platform_device *pdev)
 	if (err)
 		goto err_mode_config;
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	err = ps2_ee_dmac_register_complete(PS2_DMAC_GIF, gs_gif_complete, gs);
+	if (err)
+		goto err_free_vsync;
+#else
 	err = request_irq(IRQ_DMAC_GIF, gs_gif_irq, 0, "gs-gif", gs);
 	if (err)
 		goto err_free_vsync;
+#endif
 
 	err = request_irq(IRQ_GS_SIGNAL, gs_signal_irq, 0, "gs-signal", gs);
 	if (err)
@@ -230,7 +243,11 @@ err_free_finish:
 err_free_signal:
 	free_irq(IRQ_GS_SIGNAL, gs);
 err_free_gif:
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	ps2_ee_dmac_unregister_complete(PS2_DMAC_GIF, gs_gif_complete, gs);
+#else
 	free_irq(IRQ_DMAC_GIF, gs);
+#endif
 err_free_vsync:
 	free_irq(IRQ_GS_VSYNC, gs);
 err_mode_config:
@@ -257,7 +274,11 @@ static void gs_remove(struct platform_device *pdev)
 	if (gif_wait_idle(1000))
 		dev_err(&pdev->dev, "Failed to complete GIF DMA transfer\n");
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	ps2_ee_dmac_unregister_complete(PS2_DMAC_GIF, gs_gif_complete, gs);
+#else
 	free_irq(IRQ_DMAC_GIF, gs);
+#endif
 
 	gs_fence_fini(gs);
 	gs_ring_fini(gs);

@@ -46,6 +46,10 @@
 #include <asm/mach-ps2/irq.h>
 #include <asm/mach-ps2/sif.h>
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+#include <linux/ps2-dmac.h>
+#endif
+
 #define IOP_RESET_ARGS ""
 
 #define SIF0_BUFFER_SIZE	PAGE_SIZE
@@ -402,6 +406,13 @@ err:
 
 	return IRQ_HANDLED;
 }
+
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+static void sif0_dma_complete(void *data)
+{
+	sif0_dma_handler(0, NULL);
+}
+#endif
 
 /**
  * sif_rpc_bind - request a connection to an IOP RPC server
@@ -834,11 +845,20 @@ static int __init sif_init(void)
 
 	sif0_reset_dma();
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	err = ps2_ee_dmac_register_complete(PS2_DMAC_SIF0, sif0_dma_complete,
+					    NULL);
+	if (err) {
+		pr_err("sif: Failed to register SIF0 handler with %d\n", err);
+		goto err_irq_sif0;
+	}
+#else
 	err = request_irq(IRQ_DMAC_SIF0, sif0_dma_handler, 0, "SIF0 DMA", NULL);
 	if (err) {
 		pr_err("sif: Failed to setup SIF0 handler with %d\n", err);
 		goto err_irq_sif0;
 	}
+#endif
 
 	err = sif_cmd_init(virt_to_phys(sif0_buffer));
 	if (err) {
@@ -856,7 +876,11 @@ static int __init sif_init(void)
 
 err_rpc_init:
 err_cmd_init:
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	ps2_ee_dmac_unregister_complete(PS2_DMAC_SIF0, sif0_dma_complete, NULL);
+#else
 	free_irq(IRQ_DMAC_SIF0, NULL);
+#endif
 
 err_irq_sif0:
 	sif_disable_dma();
@@ -875,7 +899,11 @@ static void __exit sif_exit(void)
 {
 	sif_disable_dma();
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	ps2_ee_dmac_unregister_complete(PS2_DMAC_SIF0, sif0_dma_complete, NULL);
+#else
 	free_irq(IRQ_DMAC_SIF0, NULL);
+#endif
 
 	put_dma_buffers();
 }
