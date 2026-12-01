@@ -800,4 +800,13 @@ config DMATEST
 config DMA_ENGINE_RAID
 	bool
 
+config PS2_EE_DMAC
+	bool "PlayStation 2 Emotion Engine DMA controller"
+	depends on SONY_PS2
+	help
+	  Enable the EE DMA controller provider on the PlayStation 2.
+	  It owns the shared controller enable bit and serialises the ten
+	  fixed-purpose DMA channels.  Device drivers still build their own
+	  tags, but no longer program DMAC registers directly.
+
 endif

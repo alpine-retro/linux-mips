@@ -104,6 +104,11 @@ static struct platform_device gs_drm_device = {
 	.id		= -1,
 };
 
+static struct platform_device dmac_device = {
+	.name		= "ps2-ee-dmac",
+	.id		= -1,
+};
+
 static struct platform_device rtc_device = {
 	.name		= "rtc-ps2",
 	.id		= -1,
@@ -113,6 +118,7 @@ static struct platform_device *ps2_platform_devices[] __initdata = {
 	&iop_device,
 	&ohci_device,
 	&pata_device,
+	&dmac_device,
 	&gs_device,
 	&gs_drm_device,	/* FIXME */
 	&rtc_device,

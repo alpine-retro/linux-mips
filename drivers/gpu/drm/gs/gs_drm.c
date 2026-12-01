@@ -31,6 +31,8 @@
 #include <asm/mach-ps2/gs-registers.h>
 #include <asm/mach-ps2/irq.h>
 
+#include <linux/ps2-dmac.h>
+
 #include "gs_connector.h"
 #include "gs_drm.h"
 #include "gs_cmd.h"
@@ -84,7 +86,7 @@ static irqreturn_t gs_gif_irq(int irq, void *arg)
 	struct gs_device *gs = arg;
 
 	gs_dma_complete(gs);
-	gif_irq_complete();
+	ps2_ee_dmac_irq(PS2_DMAC_GIF);
 
 	return IRQ_HANDLED;
 }

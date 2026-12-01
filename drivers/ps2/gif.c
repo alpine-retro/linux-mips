@@ -31,6 +31,10 @@
 #include <asm/mach-ps2/gif.h>
 #include <asm/mach-ps2/gs.h>
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+#include <linux/ps2-dmac.h>
+#endif
+
 #include <uapi/asm/gif.h>
 #include <uapi/asm/gs.h>
 
@@ -58,7 +62,11 @@ EXPORT_SYMBOL_GPL(gif_reset);
 
 bool gif_busy(void)
 {
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	return ps2_ee_dmac_busy(PS2_DMAC_GIF);
+#else
 	return (inl(DMAC_GIF_CHCR) & DMAC_CHCR_BUSY) != 0;
+#endif
 }
 EXPORT_SYMBOL_GPL(gif_busy);
 
@@ -122,6 +130,13 @@ void gif_irq_complete(void)
 }
 EXPORT_SYMBOL_GPL(gif_irq_complete);
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+static void gif_dma_complete(void *data)
+{
+	gif_irq_complete();
+}
+#endif
+
 /**
  * gif_submit_async - start a GIF DMA transfer and return without waiting
  * @base_package: physically contiguous packet buffer
@@ -156,9 +171,16 @@ int gif_submit_async(union gif_data *base_package, size_t package_count)
 
 	atomic_inc(&gif_inflight);
 
+#if IS_ENABLED(CONFIG_PS2_EE_DMAC)
+	err = ps2_ee_dmac_start(PS2_DMAC_GIF, madr, package_count,
+				DMAC_CHCR_SENDN_TIE, gif_dma_complete, NULL);
+	if (err)
+		atomic_dec(&gif_inflight);
+#else
 	outl(madr, DMAC_GIF_MADR);
 	outl(package_count, DMAC_GIF_QWC);
 	outl(DMAC_CHCR_SENDN_TIE, DMAC_GIF_CHCR);
+#endif
 
 out:
 	mutex_unlock(&gif_submit_mutex);
