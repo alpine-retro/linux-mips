@@ -60,31 +60,16 @@ static inline bool r5900_fpu_native(void)
 }
 
 /*
- * The R5900 FPU accumulator can neither be read nor written by any
- * instruction, so it cannot be context switched.  Clear it whenever the FPU
- * is (re)acquired so that values cannot leak between tasks.  This runs with
- * CU1 enabled; $f0 is clobbered and reloaded by _restore_fp() immediately
- * afterwards.  No clobbers are declared because the kernel is built with
- * -msoft-float and never keeps live values in FP registers.
+ * The R5900 FPU accumulator (ACC) is not directly addressable, but it can
+ * be moved to an FPR with MADD.S fd, $f0, $f0 after zeroing $f0, and moved
+ * back with ADDA.S $f0, $f1 after zeroing $f1.  _save_fp() and _restore_fp()
+ * use those instructions, so ACC is part of the context switched through
+ * struct mips_fpu_struct::acc.
  */
-static inline void r5900_fpu_clear_acc(void)
-{
-	__asm__ __volatile__(
-		".set	push		\n\t"
-		".set	arch=r5900	\n\t"
-		".set	hardfloat	\n\t"
-		"mtc1	$0, $f0		\n\t"
-		"mula.s	$f0, $f0	\n\t"
-		".set	pop		\n\t");
-}
 #else
 static inline bool r5900_fpu_native(void)
 {
 	return false;
-}
-
-static inline void r5900_fpu_clear_acc(void)
-{
 }
 #endif
 
@@ -218,15 +203,8 @@ static inline int own_fpu_inatomic(int restore)
 
 	if ((cpu_has_fpu || r5900_fpu_native()) && !__is_fpu_owner()) {
 		ret = __own_fpu();
-		if (restore && !ret) {
-			/*
-			 * The R5900 accumulator is not context switched; drop
-			 * whatever the previous FPU owner left behind.
-			 */
-			if (r5900_fpu_native())
-				r5900_fpu_clear_acc();
+		if (restore && !ret)
 			_restore_fp(current);
-		}
 	}
 	return ret;
 }

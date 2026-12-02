@@ -128,8 +128,19 @@ static int save_hw_fp_context(void __user *sc)
 	struct mips_abi *abi = current->thread.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
+	int err;
 
-	return _save_fp_context(fpregs, csr);
+	err = _save_fp_context(fpregs, csr);
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * Bring the kernel's copy of the FPU state up to date as well: the
+	 * R5900 accumulator is only stored in thread.fpu.acc by _save_fp(),
+	 * and the signal extcontext is written from there below.
+	 */
+	if (!err)
+		_save_fp(current);
+#endif
+	return err;
 }
 
 static int restore_hw_fp_context(void __user *sc)
@@ -271,6 +282,7 @@ static int restore_msa_extcontext(void __user *buf, unsigned int size)
 static int save_r5900_extcontext(void __user *buf, struct pt_regs *regs)
 {
 	struct r5900_extcontext __user *r5900 = buf;
+	unsigned int acc = current->thread.fpu.acc;
 	int i, err = 0;
 
 	for (i = 0; i < 32; i++) {
@@ -286,6 +298,7 @@ static int save_r5900_extcontext(void __user *buf, struct pt_regs *regs)
 		err |= __put_user(hi, &r5900->hi[i]);
 	}
 
+	err |= __put_user(acc, &r5900->acc);
 	err |= __put_user(R5900_EXTCONTEXT_MAGIC, &r5900->ext.magic);
 	err |= __put_user(sizeof(*r5900), &r5900->ext.size);
 
@@ -297,6 +310,7 @@ static int restore_r5900_extcontext(void __user *buf, unsigned int size,
 {
 	struct r5900_extcontext __user *r5900 = buf;
 	unsigned long long hi;
+	unsigned int acc = 0;
 	int i, err = 0;
 
 	if (size != sizeof(*r5900))
@@ -307,6 +321,10 @@ static int restore_r5900_extcontext(void __user *buf, unsigned int size,
 		err |= __get_user(hi, &r5900->hi[i]);
 		regs->regs_hi[i] = hi;
 	}
+
+	err |= __get_user(acc, &r5900->acc);
+	if (!err)
+		current->thread.fpu.acc = acc;
 
 	return err;
 }
@@ -453,6 +471,7 @@ int protected_restore_fp_context(struct pt_regs *regs, void __user *sc)
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
 	uint32_t __user *used_math = sc + abi->off_sc_used_math;
 	unsigned int used;
+	bool ext_restored = false;
 	int err, sig = 0, tmp __maybe_unused;
 
 	err = __get_user(used, used_math);
@@ -466,6 +485,21 @@ int protected_restore_fp_context(struct pt_regs *regs, void __user *sc)
 		lose_fpu(0);
 	if (err)
 		return err;
+
+#ifdef CONFIG_CPU_R5900
+	/*
+	 * Restore the R5900 extcontext before the FPU context: it carries
+	 * the accumulator, which _restore_fp_context() installs before it
+	 * reloads the FP registers.
+	 */
+	if (used & USED_EXTCONTEXT) {
+		err = restore_extcontext(sc_to_extcontext(sc), regs);
+		if (err)
+			return err;
+		ext_restored = true;
+	}
+#endif
+
 	if (!(used & USED_FP))
 		goto fp_done;
 
@@ -501,7 +535,7 @@ int protected_restore_fp_context(struct pt_regs *regs, void __user *sc)
 	}
 
 fp_done:
-	if (!err && (used & USED_EXTCONTEXT))
+	if (!err && (used & USED_EXTCONTEXT) && !ext_restored)
 		err = restore_extcontext(sc_to_extcontext(sc), regs);
 
 	return err ?: sig;
@@ -1010,14 +1044,14 @@ asmlinkage void do_notify_resume(struct pt_regs *regs, void *unused,
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS_FP_SUPPORT)
 static int smp_save_fp_context(void __user *sc)
 {
-	return raw_cpu_has_fpu
+	return (raw_cpu_has_fpu || IS_ENABLED(CONFIG_CPU_R5900))
 	       ? save_hw_fp_context(sc)
 	       : copy_fp_to_sigcontext(sc);
 }
 
 static int smp_restore_fp_context(void __user *sc)
 {
-	return raw_cpu_has_fpu
+	return (raw_cpu_has_fpu || IS_ENABLED(CONFIG_CPU_R5900))
 	       ? restore_hw_fp_context(sc)
 	       : copy_fp_from_sigcontext(sc);
 }
@@ -1040,7 +1074,7 @@ static int signal_setup(void)
 	save_fp_context = smp_save_fp_context;
 	restore_fp_context = smp_restore_fp_context;
 #else
-	if (cpu_has_fpu) {
+	if (cpu_has_fpu || IS_ENABLED(CONFIG_CPU_R5900)) {
 		save_fp_context = save_hw_fp_context;
 		restore_fp_context = restore_hw_fp_context;
 	} else {

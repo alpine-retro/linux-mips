@@ -204,6 +204,9 @@ void output_thread_fpu_defines(void)
 	OFFSET(THREAD_FPR31, task_struct, thread.fpu.fpr[31]);
 
 	OFFSET(THREAD_FCR31, task_struct, thread.fpu.fcr31);
+#ifdef CONFIG_CPU_R5900
+	OFFSET(THREAD_FPU_ACC, task_struct, thread.fpu.acc);
+#endif
 	OFFSET(THREAD_MSA_CSR, task_struct, thread.fpu.msacsr);
 	BLANK();
 }

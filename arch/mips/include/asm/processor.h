@@ -123,6 +123,9 @@ BUILD_FPR_ACCESS(64)
 struct mips_fpu_struct {
 	union fpureg	fpr[NUM_FPU_REGS];
 	unsigned int	fcr31;
+#ifdef CONFIG_CPU_R5900
+	unsigned int	acc;
+#endif
 	unsigned int	msacsr;
 };
 
@@ -297,11 +300,18 @@ struct thread_struct {
 #define FPAFF_INIT
 #endif /* CONFIG_MIPS_MT_FPAFF */
 
+#ifdef CONFIG_CPU_R5900
+# define FPU_ACC_INIT		.acc = 0,
+#else
+# define FPU_ACC_INIT
+#endif
+
 #ifdef CONFIG_MIPS_FP_SUPPORT
 # define FPU_INIT						\
 	.fpu			= {				\
 		.fpr		= {{{0,},},},			\
 		.fcr31		= 0,				\
+		FPU_ACC_INIT					\
 		.msacsr		= 0,				\
 	},							\
 	/* Delay slot emulation */				\

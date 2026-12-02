@@ -69,6 +69,7 @@
 	 */
 	.macro	fpu_save_single thread tmp=t0
 	.set push
+	.set arch=r5900
 	.set hardfloat
 	cfc1	\tmp,  fcr31
 	swc1	$f0,  THREAD_FPR0+0(\thread)
@@ -104,13 +105,40 @@
 	swc1	$f30, THREAD_FPR30+0(\thread)
 	swc1	$f31, THREAD_FPR30+4(\thread)
 	sw	\tmp, THREAD_FCR31(\thread)
+	/*
+	 * Save the R5900 accumulator.  $f0 has already been stored above,
+	 * so it can be used as scratch: with $f0 == +0, MADD.S computes
+	 * $f0 = ACC + 0 * 0 = ACC.  Mask FP exceptions while doing so,
+	 * since an sNaN in ACC may otherwise signal invalid.
+	 */
+	li	t2, 0xfffff07f			# ~FPU_CSR_ALL_E
+	and	t2, \tmp, t2
+	ctc1	t2, fcr31
+	mtc1	$0, $f0
+	madd.s	$f0, $f0, $f0
+	swc1	$f0, THREAD_FPU_ACC(\thread)
+	ctc1	\tmp, fcr31
 	.set pop
 	.endm
 
 	.macro	fpu_restore_single thread tmp=t0
 	.set push
+	.set arch=r5900
 	.set hardfloat
 	lw	\tmp, THREAD_FCR31(\thread)
+	/*
+	 * Reconstruct the R5900 accumulator before loading the FPU
+	 * registers.  $f0 holds the saved ACC and $f1 is +0, so ADDA.S
+	 * computes ACC = $f0 + $f1.  Mask FP exceptions around the
+	 * accumulator write; both registers are overwritten by the context
+	 * loads below.
+	 */
+	li	t2, 0xfffff07f			# ~FPU_CSR_ALL_E
+	and	t2, \tmp, t2
+	ctc1	t2, fcr31
+	lwc1	$f0, THREAD_FPU_ACC(\thread)
+	mtc1	$0, $f1
+	adda.s	$f0, $f1
 	lwc1	$f0,  THREAD_FPR0+0(\thread)
 	lwc1	$f1,  THREAD_FPR0+4(\thread)
 	lwc1	$f2,  THREAD_FPR2+0(\thread)
